@@ -15,6 +15,18 @@ export class AuthController {
     }
   }
 
+  async googleLogin(req: Request, res: Response) {
+    try {
+      const data = await authService.googleLogin(req.body.credential);
+      return res.json({ success: true, data });
+    } catch (error: any) {
+      if (error.code === 'P2002') {
+        return res.status(409).json({ error: 'This email already has an account. Sign in with your password.' });
+      }
+      return res.status(400).json({ error: 'Google sign-in failed. Try again or use your email and password.' });
+    }
+  }
+
   async signupCustomer(req: Request, res: Response) {
     try {
       const result = await authService.signupCustomer(req.body);
@@ -36,7 +48,7 @@ export class AuthController {
   async resetPassword(req: Request, res: Response) {
     try {
       const { email } = req.body;
-      const result = await authService.resetPassword(email);
+      const result = await authService.resetPassword(email, req.body.token, req.body.password);
       return res.status(200).json({ success: true, data: result });
     } catch (err: any) {
       return res.status(400).json({ success: false, error: err.message });

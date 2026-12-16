@@ -9,6 +9,7 @@ export interface CatalogCardProps {
   id: string;
   title: string;
   description: string;
+  durationDays?: number;
   price: number;
   billingCycle?: string; // '/ day', '/ month', '/ week'
   imageUrl: string;
@@ -25,6 +26,7 @@ export const RentalsCatalogCard: React.FC<CatalogCardProps> = ({
   title,
   description,
   price,
+  durationDays = 1,
   billingCycle = '/ day',
   imageUrl,
   isNew = false,
@@ -59,7 +61,7 @@ export const RentalsCatalogCard: React.FC<CatalogCardProps> = ({
     };
 
     const todayStr = new Date().toISOString().split('T')[0];
-    const tomorrowStr = new Date(Date.now() + 86400000).toISOString().split('T')[0];
+    const tomorrowStr = new Date(Date.now() + durationDays * 86400000).toISOString().split('T')[0];
 
     addItem({
       product: targetProduct,
@@ -82,7 +84,7 @@ export const RentalsCatalogCard: React.FC<CatalogCardProps> = ({
 
   return (
     <Link
-      to={`/products/${id}`}
+      to={`/products/${id}?days=${durationDays}`}
       className="group block bg-[#f7f7f9] rounded-3xl p-4 border border-neutral-200/60 shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all duration-300 flex flex-col justify-between"
     >
       {/* Image Container - Square Box */}

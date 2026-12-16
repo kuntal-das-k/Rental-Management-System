@@ -32,3 +32,16 @@ api.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+export async function downloadInvoice(orderId: string, invoiceId: string) {
+  try {
+    const response = await api.get(`/orders/${orderId}/invoices/${invoiceId}`, { responseType: 'blob' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(response.data);
+    link.download = `invoice-${invoiceId}.pdf`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  } catch {
+    alert('Unable to download invoice. Please try again.');
+  }
+}

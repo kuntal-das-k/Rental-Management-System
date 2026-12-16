@@ -1,3 +1,4 @@
+import { returnRequest } from '../types';
 import React, { useState, useMemo, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -191,7 +192,7 @@ export const VendorDashboard: React.FC = () => {
   });
 
   const { data: ordersData = [], refetch: refetchOrders } = useQuery({
-    queryKey: ['vendor-orders'],
+    queryKey: ['vendor-orders', user?.id],
     queryFn: async () => {
       const res = await api.get('/orders');
       return (res.data.data as Order[]) || [];
@@ -249,10 +250,10 @@ export const VendorDashboard: React.FC = () => {
     }
   };
 
-  const handleConfirmReturn = async (notes: string, conditionPass: boolean) => {
+  const handleConfirmReturn = async (notes: string, conditionPass: boolean, damageFee?: number) => {
     if (!returnModalOrder) return;
     try {
-      await api.patch(`/orders/${returnModalOrder.id}/return`, { conditionNotes: notes, conditionPass });
+      await api.patch(`/orders/${returnModalOrder.id}/return`, { conditionNotes: notes, conditionPass, damageFee });
       setReturnModalOrder(null);
       refetchOrders();
     } catch (err: any) {
@@ -298,7 +299,8 @@ export const VendorDashboard: React.FC = () => {
       const matchesSearch =
         o.id.toLowerCase().includes(globalSearchQuery.toLowerCase()) ||
         o.customer?.name?.toLowerCase().includes(globalSearchQuery.toLowerCase());
-      const matchesStatus = ordersStatusFilter === 'ALL' || o.state === ordersStatusFilter;
+      const matchesStatus = ordersStatusFilter === 'ALL' || o.state === ordersStatusFilter ||
+        (ordersStatusFilter === 'RETURN_REQUESTED' && o.state === 'PICKED_UP' && !!returnRequest(o));
       return matchesSearch && matchesStatus;
     });
   }, [ordersData, globalSearchQuery, ordersStatusFilter]);
@@ -682,7 +684,7 @@ export const VendorDashboard: React.FC = () => {
                         <div className="flex justify-between items-center">
                           <span className="text-xs font-bold text-slate-900">{ord.customer?.name}</span>
                           <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-slate-900 text-white">
-                            {ord.state}
+                            {ord.state === 'PICKED_UP' && returnRequest(ord) ? 'Return requested' : ord.state}
                           </span>
                         </div>
                         <p className="text-xs text-slate-500 font-medium line-clamp-1">
@@ -1008,6 +1010,7 @@ export const VendorDashboard: React.FC = () => {
                     <option value="QUOTATION">Quotations</option>
                     <option value="SALES_ORDER">Sales Orders</option>
                     <option value="PICKED_UP">Picked Up</option>
+                    <option value="RETURN_REQUESTED">Return requested</option>
                     <option value="RETURNED">Returned</option>
                   </select>
 
@@ -1061,7 +1064,7 @@ export const VendorDashboard: React.FC = () => {
                           </td>
                           <td className="py-4 px-6">
                             <span className="px-3 py-1 rounded-full text-[10px] font-extrabold bg-slate-100 text-slate-800 border border-slate-200">
-                              {ord.state}
+                              {ord.state === 'PICKED_UP' && returnRequest(ord) ? 'Return requested' : ord.state}
                             </span>
                           </td>
                           <td className="py-4 px-6 text-slate-600">
@@ -1087,7 +1090,7 @@ export const VendorDashboard: React.FC = () => {
                                 onClick={() => setReturnModalOrder(ord)}
                                 className="px-3 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-bold border border-emerald-200 text-xs"
                               >
-                                Return
+                                {returnRequest(ord) ? 'Return requested · Inspect' : 'Return'}
                               </button>
                             )}
                           </td>

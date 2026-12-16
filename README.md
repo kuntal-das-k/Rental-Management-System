@@ -5,10 +5,10 @@
 ## Tech Stack
 - **Frontend:** React 18 (Vite) + TypeScript, Tailwind CSS, `@tanstack/react-query`, Zustand
 - **Backend:** Node.js + Express, 3-layer architecture (`routes` → `services` → `repositories`)
-- **Database:** PostgreSQL accessed via Prisma ORM
+- **Database:** SQLite via Prisma ORM (backend/prisma/dev.db, shared by API and worker through the backend bind mount)
 - **Cache/Queue:** Redis + BullMQ (background job scanner running every 60s for late-fee automation)
 - **Auth:** JWT Access + Refresh tokens, bcrypt password hashing, Role-Based Access Control (`CUSTOMER`, `VENDOR`, `ADMIN`)
-- **Containerization:** Docker Compose (`api`, `worker`, `frontend`, `postgres`, `redis`)
+- **Containerization:** Docker Compose (`api`, `worker`, `frontend`, `redis`)
 
 ---
 
@@ -27,7 +27,11 @@ docker compose up --build
 
 ## Seed Data & Demo Accounts
 
-Run the database seed script to populate demo data:
+For local development run `npm run prisma:push` in backend before first use. Compose runs this on API startup. Back up the SQLite file first when upgrading. **Seeding deletes existing records.** Use only with a disposable demo database.
+
+Password reset requires RESEND_API_KEY, RESET_FROM_EMAIL (verified sender) and FRONTEND_URL in the backend environment or Compose environment. Links expire after 15 minutes.
+
+To populate demo data:
 
 ```bash
 cd backend

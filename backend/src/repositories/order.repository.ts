@@ -1,6 +1,10 @@
 import { prisma } from '../config';
 
+import { Prisma } from '@prisma/client';
+
 export class OrderRepository {
+  constructor(private db: Prisma.TransactionClient = prisma) {}
+
   async findAll(filters: {
     vendorId?: string;
     customerId?: string;
@@ -27,7 +31,7 @@ export class OrderRepository {
     }
 
     const [orders, total] = await Promise.all([
-      prisma.order.findMany({
+      this.db.order.findMany({
         where,
         skip,
         take: limit,
@@ -41,19 +45,19 @@ export class OrderRepository {
         },
         orderBy: { created_at: 'desc' },
       }),
-      prisma.order.count({ where }),
+      this.db.order.count({ where }),
     ]);
 
     return { orders, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
   }
 
   async findById(id: string) {
-    return prisma.order.findUnique({
+    return this.db.order.findUnique({
       where: { id },
       include: {
         customer: { select: { id: true, name: true, email: true } },
         vendor: { select: { id: true, company_name: true, gst_no: true } },
-        order_items: { include: { product: true } },
+        order_items: { include: { product: { include: { late_fee_rules: true } } } },
         invoices: true,
         payments: true,
         pickup_return_logs: true,
@@ -76,7 +80,7 @@ export class OrderRepository {
       line_total: number;
     }[];
   }) {
-    return prisma.order.create({
+    return this.db.order.create({
       data: {
         customer_id: data.customer_id,
         vendor_id: data.vendor_id,
@@ -97,14 +101,14 @@ export class OrderRepository {
       },
       include: {
         order_items: { include: { product: true } },
-        customer: true,
+        customer: { select: { id: true, name: true, email: true } },
         vendor: true,
       },
     });
   }
 
   async updateState(orderId: string, state: string, actualReturnAt?: Date, isLate?: boolean) {
-    return prisma.order.update({
+    return this.db.order.update({
       where: { id: orderId },
       data: {
         state,
@@ -120,7 +124,7 @@ export class OrderRepository {
   }
 
   async updateStockOnPickupOrReturn(orderId: string, isReturn: boolean) {
-    const order = await prisma.order.findUnique({
+    const order = await this.db.order.findUnique({
       where: { id: orderId },
       include: { order_items: true },
     });
@@ -128,24 +132,28 @@ export class OrderRepository {
     if (!order) return;
 
     for (const item of order.order_items) {
-      await prisma.product.update({
-        where: { id: item.product_id },
-        data: {
-          stock_qty: {
-            [isReturn ? 'increment' : 'decrement']: item.quantity,
-          },
-        },
-      });
+      if (isReturn) {
+        await this.db.product.update({
+          where: { id: item.product_id },
+          data: { stock_qty: { increment: item.quantity } },
+        });
+      } else {
+        const result = await this.db.product.updateMany({
+          where: { id: item.product_id, stock_qty: { gte: item.quantity } },
+          data: { stock_qty: { decrement: item.quantity } },
+        });
+        if (!result.count) throw new Error('Insufficient stock for pickup');
+      }
     }
   }
 
   async createInvoice(orderId: string, pdfUrl?: string) {
     const year = new Date().getFullYear();
-    const count = await prisma.invoice.count();
+    const count = await this.db.invoice.count();
     const sequence = String(count + 1).padStart(5, '0');
     const invoiceNumber = `INV/${year}/${sequence}`;
 
-    return prisma.invoice.create({
+    return this.db.invoice.create({
       data: {
         order_id: orderId,
         invoice_number: invoiceNumber,
@@ -158,12 +166,12 @@ export class OrderRepository {
   async createPayment(data: {
     order_id: string;
     amount: number;
-    type: 'RENTAL' | 'DEPOSIT' | 'LATE_FEE';
+    type: 'RENTAL' | 'DEPOSIT' | 'LATE_FEE' | 'DAMAGE_FEE';
     method?: string;
     transaction_ref?: string;
     status?: string;
   }) {
-    return prisma.payment.create({
+    return this.db.payment.create({
       data: {
         order_id: data.order_id,
         amount: data.amount,
@@ -177,11 +185,11 @@ export class OrderRepository {
 
   async addPickupReturnLog(data: {
     order_id: string;
-    type: 'PICKUP' | 'RETURN';
+    type: 'PICKUP' | 'RETURN_REQUESTED' | 'RETURN';
     condition_notes?: string;
     photo_urls?: string[];
   }) {
-    return prisma.pickupReturnLog.create({
+    return this.db.pickupReturnLog.create({
       data: {
         order_id: data.order_id,
         type: data.type,

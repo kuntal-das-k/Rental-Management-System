@@ -21,6 +21,10 @@ export class ProductController {
         limit: limit ? parseInt(limit as string, 10) : 20,
       };
 
+      if (req.user?.role !== 'ADMIN' && !(req.user?.role === 'VENDOR' &&
+          req.user.vendorId && filters.vendorId === req.user.vendorId)) {
+        filters.isPublished = true;
+      }
       const result = await productService.getProducts(filters);
       return res.status(200).json({ success: true, data: result.products, meta: result.meta });
     } catch (err: any) {
@@ -32,6 +36,7 @@ export class ProductController {
     try {
       const { id } = req.params;
       const product = await productService.getProductById(id);
+      if (!product.is_published) throw new Error('Product not found');
       return res.status(200).json({ success: true, data: product });
     } catch (err: any) {
       return res.status(404).json({ success: false, error: err.message });

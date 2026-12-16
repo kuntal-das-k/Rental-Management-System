@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
-import { Order } from '../types';
+import { Order, returnRequest } from '../types';
 import { CheckSquare, Square, X, AlertTriangle, ShieldCheck } from 'lucide-react';
 
 interface PickupReturnModalProps {
   type: 'PICKUP' | 'RETURN';
   order: Order | null;
   onClose: () => void;
-  onConfirm: (notes: string, conditionPass: boolean) => void;
+  onConfirm: (notes: string, conditionPass: boolean, damageFee?: number) => void;
 }
 
 export const PickupReturnModal: React.FC<PickupReturnModalProps> = ({
@@ -22,15 +22,17 @@ export const PickupReturnModal: React.FC<PickupReturnModalProps> = ({
     functionalTestPassed: false,
   });
 
+  const [damage, setDamage] = useState('');
   const [notes, setNotes] = useState('');
 
   if (!order) return null;
 
+  const request = returnRequest(order);
   const allChecked = Object.values(checklist).every(Boolean);
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="glass-panel w-full max-w-lg rounded-2xl border border-slate-800 p-6 shadow-2xl animate-in fade-in zoom-in-95">
+      <div className="glass-panel max-h-[90vh] overflow-y-auto bg-slate-950 w-full max-w-lg rounded-2xl border border-slate-800 p-6 shadow-2xl animate-in fade-in zoom-in-95">
         <div className="flex items-center justify-between border-b border-slate-800 pb-4 mb-4">
           <div className="flex items-center gap-2">
             {type === 'PICKUP' ? (
@@ -58,42 +60,17 @@ export const PickupReturnModal: React.FC<PickupReturnModalProps> = ({
             {new Date(order.scheduled_return_at).toLocaleDateString()}
           </p>
 
-          {/* Security Deposit & Penalty Return Calculation Banner */}
+          {request && <p className="text-cyan-300">Return requested {new Date(request.timestamp).toLocaleString()}</p>}
           {type === 'RETURN' && (() => {
             const scheduledReturn = new Date(order.scheduled_return_at);
             const now = new Date();
             const isLate = now > scheduledReturn;
             const diffDays = isLate ? Math.ceil((now.getTime() - scheduledReturn.getTime()) / (1000 * 60 * 60 * 24)) : 0;
-            const depositAmount = order.order_items?.reduce((sum, item) => sum + (item.product?.security_deposit_amount || 0) * item.quantity, 0) || 150;
-            const dailyLateFee = order.order_items?.[0]?.product?.late_fee_per_unit || 25;
-            const calculatedPenalty = isLate ? diffDays * dailyLateFee : 0;
-            const refundBalance = Math.max(0, depositAmount - calculatedPenalty);
-
-            return isLate ? (
-              <div className="p-2.5 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-extrabold block text-[11px] text-red-400 uppercase">
-                    Overdue Return ({diffDays} Day{diffDays > 1 ? 's' : ''} Late)
-                  </span>
-                  <p className="text-[11px] text-slate-300 mt-0.5">
-                    Late fee penalty of <strong className="text-red-400">₹{calculatedPenalty}</strong> will be calculated and deducted from the <strong>₹{depositAmount}</strong> security deposit.
-                    <span className="block text-emerald-400 font-bold mt-0.5">
-                      Net Deposit Refund: ₹{refundBalance.toFixed(2)}
-                    </span>
-                  </p>
-                </div>
-              </div>
-            ) : (
-              <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-                <div className="text-[11px]">
-                  <span className="font-extrabold text-emerald-400">On-Time Return Verified</span>
-                  <p className="text-slate-300 mt-0.5">
-                    Customer gets the entire <strong className="text-emerald-400">₹{depositAmount} security deposit refunded in full</strong> without any penalty deductions.
-                  </p>
-                </div>
-              </div>
+            return (
+              <p className="text-slate-200">
+                {isLate ? `Overdue by ${diffDays} day(s). Late fees may apply. ` : 'On time. '}
+                Confirm only after receiving all items. The system settles the deposit after inspection.
+              </p>
             );
           })()}
         </div>
@@ -147,6 +124,15 @@ export const PickupReturnModal: React.FC<PickupReturnModalProps> = ({
           />
         </div>
 
+        {type === 'RETURN' && !allChecked && (
+          <label className="block mb-4 text-xs text-slate-200">
+            For a failed inspection, enter the damage fee in ₹ (0 for no charge).
+            <input type="number" min="0" step="0.01" value={damage}
+              onChange={event => setDamage(event.target.value)}
+              className="mt-2 w-full rounded-lg p-2 text-slate-950" />
+          </label>
+        )}
+
         {/* Footer Actions */}
         <div className="flex items-center justify-end gap-3">
           <button
@@ -157,8 +143,9 @@ export const PickupReturnModal: React.FC<PickupReturnModalProps> = ({
           </button>
 
           <button
-            onClick={() => onConfirm(notes, allChecked)}
-            className={`px-5 py-2.5 rounded-xl text-xs font-bold shadow-lg transition-all ${
+            disabled={type === 'RETURN' && !allChecked && (!damage || Number(damage) < 0)}
+            onClick={() => onConfirm(notes, allChecked, allChecked ? 0 : Number(damage))}
+            className={`disabled:opacity-40 px-5 py-2.5 rounded-xl text-xs font-bold shadow-lg transition-all ${
               type === 'PICKUP'
                 ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-amber-500/20'
                 : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-emerald-500/20'

@@ -2,15 +2,21 @@ import { OrderRepository } from '../repositories/order.repository';
 import { generateInvoicePDF } from '../utils/pdf';
 import { prisma } from '../config';
 
-const orderRepo = new OrderRepository();
+import { Prisma } from '@prisma/client';
+import { lateFee } from './lateFee';
 
 export class OrderService {
+  private orderRepo: OrderRepository;
+  constructor(private db: Prisma.TransactionClient = prisma) {
+    this.orderRepo = new OrderRepository(db);
+  }
+
   async getOrders(filters: any) {
-    return orderRepo.findAll(filters);
+    return this.orderRepo.findAll(filters);
   }
 
   async getOrderById(id: string) {
-    const order = await orderRepo.findById(id);
+    const order = await this.orderRepo.findById(id);
     if (!order) {
       throw new Error('Order not found');
     }
@@ -18,81 +24,61 @@ export class OrderService {
   }
 
   async createOrder(customerId: string, data: any) {
-    // 1. Verify customer exists in database
-    const targetCustomerId = data.customerId || data.customer_id || customerId;
-    const customer = await prisma.user.findUnique({ where: { id: targetCustomerId } });
-    if (!customer) {
-      throw new Error('Customer account not found or invalid session.');
-    }
+    const customer = await this.db.user.findFirst({
+      where: { id: customerId, role: 'CUSTOMER', is_active: true },
+    });
+    if (!customerId || !customer) throw new Error('Select an active customer');
+    const pickup = new Date(data.scheduled_pickup_at ?? data.scheduledPickupAt);
+    const due = new Date(data.scheduled_return_at ?? data.scheduledReturnAt);
+    const days = Math.ceil((due.getTime() - pickup.getTime()) / 86400000);
+    if (!(days > 0)) throw new Error('Return must follow pickup');
+    if (!Array.isArray(data.items) || !data.items.length) throw new Error('Choose a product');
 
-    const vendorIdInput = data.vendor_id || data.vendorId;
-    const scheduledPickupInput = data.scheduled_pickup_at || data.scheduledPickupAt;
-    const scheduledReturnInput = data.scheduled_return_at || data.scheduledReturnAt;
-
-    // 2. Verify product IDs and build valid items array
-    const validItems = [];
-    const rawItems = data.items || [];
-    for (const item of rawItems) {
-      const productId = item.product_id || item.productId;
-      let product = productId ? await prisma.product.findUnique({ where: { id: productId } }) : null;
-      if (!product) {
-        continue;
-      }
-      const qty = item.quantity || 1;
-      const unitPrice = item.unit_price || item.unitPrice || product.sales_price;
-      const lineTotal = item.line_total || item.lineTotal || (unitPrice * qty);
-
-      validItems.push({
-        product_id: product.id,
-        quantity: qty,
-        unit_price: unitPrice,
-        line_total: lineTotal,
-      });
-    }
-
-    if (validItems.length === 0) {
-      throw new Error('No valid products selected for the order.');
-    }
-
-    // 3. Resolve actual vendor profile from input or from the ordered product
-    let vendor = vendorIdInput ? await prisma.vendor.findUnique({ where: { id: vendorIdInput } }) : null;
-    if (!vendor && vendorIdInput) {
-      vendor = await prisma.vendor.findUnique({ where: { user_id: vendorIdInput } });
-    }
-
-    // Look up the first product's owner if vendor not found yet
-    if (!vendor && validItems.length > 0) {
-      const firstProd = await prisma.product.findUnique({ where: { id: validItems[0].product_id } });
-      if (firstProd && firstProd.vendor_id) {
-        vendor = await prisma.vendor.findUnique({ where: { id: firstProd.vendor_id } });
-      }
-    }
-
-    if (!vendor) {
-      vendor = await prisma.vendor.findFirst();
-      if (!vendor) throw new Error('No valid vendor found to process order.');
-    }
-
-    if (validItems.length === 0) {
-      throw new Error('No valid products selected for the order.');
-    }
-
-    const totalAmount = validItems.reduce((sum, item) => sum + item.line_total, 0);
-
-    // Calculate total security deposit held
+    const validItems: Parameters<OrderRepository['create']>[0]['items'] = [];
+    let vendorId = '';
     let depositTotal = 0;
-    for (const item of validItems) {
-      const prod = await prisma.product.findUnique({ where: { id: item.product_id } });
-      if (prod && prod.security_deposit_amount) {
-        depositTotal += prod.security_deposit_amount * item.quantity;
+    let subtotal = 0;
+    for (const item of data.items) {
+      const id = item.product_id ?? item.productId;
+      const quantity = item.quantity ?? 1;
+      const product = await this.db.product.findUnique({ where: { id }, include: { vendor: true } });
+      if (!product?.is_published || product.product_type !== 'GOODS') throw new Error('Product unavailable');
+      if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > product.stock_qty) {
+        throw new Error('Invalid quantity or insufficient stock');
       }
+      if (validItems.some(line => line.product_id === id)) throw new Error('Duplicate product');
+      const requested = data.vendor_id || data.vendorId;
+      if ((vendorId && vendorId !== product.vendor_id) ||
+          (requested && requested !== product.vendor_id && requested !== product.vendor.user_id)) {
+        throw new Error('Each order must belong to one vendor');
+      }
+      vendorId = product.vendor_id;
+      const lineTotal = product.sales_price * days * quantity;
+      subtotal += lineTotal;
+      depositTotal += (product.security_deposit_amount ?? 0) * quantity;
+      validItems.push({ product_id: id, quantity, unit_price: product.sales_price, line_total: lineTotal });
     }
 
-    const order = await orderRepo.create({
+    let discount = 0;
+    if (data.couponCode) {
+      const now = new Date();
+      const coupon = await this.db.coupon.findUnique({ where: { code: data.couponCode.toUpperCase() } });
+      if (!coupon || now < coupon.valid_from || now > coupon.valid_to || coupon.times_used >= coupon.usage_limit) {
+        throw new Error('Coupon invalid, expired or exhausted');
+      }
+      discount = coupon.discount_type === 'PERCENT' ? subtotal * coupon.discount_value / 100 : coupon.discount_value;
+      await this.db.coupon.update({ where: { id: coupon.id }, data: { times_used: { increment: 1 } } });
+    }
+    const rental = Math.round(Math.max(0, subtotal - discount) * 100) / 100;
+    const totalAmount = Math.round((rental + depositTotal) * 100) / 100;
+    if (data.expectedTotal !== undefined && data.expectedTotal !== totalAmount) {
+      throw new Error('Price changed. Refresh the cart before checking out.');
+    }
+    const order = await this.orderRepo.create({
       customer_id: customer.id,
-      vendor_id: vendor.id,
-      scheduled_pickup_at: new Date(scheduledPickupInput || Date.now()),
-      scheduled_return_at: new Date(scheduledReturnInput || Date.now() + 86400000),
+      vendor_id: vendorId,
+      scheduled_pickup_at: pickup,
+      scheduled_return_at: due,
       pickup_type: data.pickup_type || data.pickupType || 'DELIVERY',
       total_amount: totalAmount,
       items: validItems,
@@ -101,9 +87,9 @@ export class OrderService {
     const paymentMethod = data.paymentMethod || data.payment_method || 'CREDIT_CARD';
 
     // Record rental fee payment
-    await orderRepo.createPayment({
+    await this.orderRepo.createPayment({
       order_id: order.id,
-      amount: Math.max(0, totalAmount - depositTotal),
+      amount: rental,
       type: 'RENTAL',
       status: 'COMPLETED',
       method: paymentMethod,
@@ -112,7 +98,7 @@ export class OrderService {
 
     // Explicitly record Security Deposit Held during confirmation
     if (depositTotal > 0) {
-      await orderRepo.createPayment({
+      await this.orderRepo.createPayment({
         order_id: order.id,
         amount: depositTotal,
         type: 'DEPOSIT',
@@ -124,40 +110,40 @@ export class OrderService {
 
     // In-Store Spot Rental: Confirm order, generate PDF invoice, and mark picked up on the spot
     if (data.onTheSpot || data.inStoreRental) {
-      await orderRepo.updateState(order.id, 'SALES_ORDER');
+      await this.orderRepo.updateState(order.id, 'SALES_ORDER');
       await this.createInvoice(order.id);
-      await orderRepo.updateStockOnPickupOrReturn(order.id, false);
-      await orderRepo.addPickupReturnLog({
+      await this.orderRepo.updateStockOnPickupOrReturn(order.id, false);
+      await this.orderRepo.addPickupReturnLog({
         order_id: order.id,
         type: 'PICKUP',
         condition_notes: 'In-store rental: Confirmed, payment & security deposit collected, item handed over on the spot.',
       });
-      return orderRepo.updateState(order.id, 'PICKED_UP');
+      return this.orderRepo.updateState(order.id, 'PICKED_UP');
     }
 
     return order;
   }
 
   async sendQuotation(orderId: string) {
-    const order = await orderRepo.findById(orderId);
+    const order = await this.orderRepo.findById(orderId);
     if (!order) throw new Error('Order not found');
     if (order.state !== 'QUOTATION') {
       throw new Error(`Cannot send quotation for order in state ${order.state}`);
     }
-    return orderRepo.updateState(orderId, 'QUOTATION_SENT');
+    return this.orderRepo.updateState(orderId, 'QUOTATION_SENT');
   }
 
   async confirmOrder(orderId: string) {
-    const order = await orderRepo.findById(orderId);
+    const order = await this.orderRepo.findById(orderId);
     if (!order) throw new Error('Order not found');
     if (order.state !== 'QUOTATION' && order.state !== 'QUOTATION_SENT') {
       throw new Error(`Cannot confirm order in state ${order.state}`);
     }
-    return orderRepo.updateState(orderId, 'SALES_ORDER');
+    return this.orderRepo.updateState(orderId, 'SALES_ORDER');
   }
 
   async createInvoice(orderId: string) {
-    const order = await orderRepo.findById(orderId);
+    const order = await this.orderRepo.findById(orderId);
     if (!order) throw new Error('Order not found');
 
     const validStates = ['SALES_ORDER', 'PICKED_UP', 'RETURNED'];
@@ -169,26 +155,7 @@ export class OrderService {
       return order.invoices[0];
     }
 
-    const pdfUrl = await generateInvoicePDF({
-      invoiceNumber: `INV/${new Date().getFullYear()}/TEMP`,
-      issuedAt: new Date(),
-      customerName: order.customer.name,
-      customerEmail: order.customer.email,
-      companyName: order.vendor.company_name,
-      gstNo: order.vendor.gst_no,
-      items: order.order_items.map((item) => ({
-        name: item.product.name,
-        quantity: item.quantity,
-        unitPrice: item.unit_price,
-        lineTotal: item.line_total,
-      })),
-      totalAmount: order.total_amount,
-      pickupDate: order.scheduled_pickup_at,
-      returnDate: order.scheduled_return_at,
-      status: 'POSTED',
-    });
-
-    const invoice = await orderRepo.createInvoice(orderId, pdfUrl);
+    const invoice = await this.orderRepo.createInvoice(orderId);
 
     const finalPdfUrl = await generateInvoicePDF({
       invoiceNumber: invoice.invoice_number,
@@ -203,13 +170,14 @@ export class OrderService {
         unitPrice: item.unit_price,
         lineTotal: item.line_total,
       })),
+      deposit: order.payments.find(payment => payment.type === 'DEPOSIT' && payment.status === 'HELD')?.amount ?? 0,
       totalAmount: order.total_amount,
       pickupDate: order.scheduled_pickup_at,
       returnDate: order.scheduled_return_at,
       status: 'POSTED',
     });
 
-    await prisma.invoice.update({
+    await this.db.invoice.update({
       where: { id: invoice.id },
       data: { pdf_url: finalPdfUrl },
     });
@@ -218,51 +186,45 @@ export class OrderService {
   }
 
   async markPickedUp(orderId: string, notes?: string) {
-    const order = await orderRepo.findById(orderId);
+    const order = await this.orderRepo.findById(orderId);
     if (!order) throw new Error('Order not found');
 
     if (order.state !== 'SALES_ORDER') {
       throw new Error(`Pickup requires order to be in Sales Order state.`);
     }
 
-    await orderRepo.updateStockOnPickupOrReturn(orderId, false);
+    await this.orderRepo.updateStockOnPickupOrReturn(orderId, false);
 
-    await orderRepo.addPickupReturnLog({
+    await this.orderRepo.addPickupReturnLog({
       order_id: orderId,
       type: 'PICKUP',
       condition_notes: notes || 'Item picked up in clean, good condition.',
     });
 
-    return orderRepo.updateState(orderId, 'PICKED_UP');
+    return this.orderRepo.updateState(orderId, 'PICKED_UP');
   }
 
-  async markReturned(orderId: string, notes?: string, conditionPass: boolean = true) {
-    const order = await orderRepo.findById(orderId);
+  async requestReturn(orderId: string) {
+    const order = await this.getOrderById(orderId);
+    if (order.state !== 'PICKED_UP') throw new Error('Returns are available after pickup.');
+    const existing = order.pickup_return_logs.find(log => log.type === 'RETURN_REQUESTED');
+    if (existing) return existing;
+    return this.orderRepo.addPickupReturnLog({ order_id: orderId, type: 'RETURN_REQUESTED' });
+  }
+
+  async markReturned(orderId: string, notes?: string, conditionPass: boolean = true, damageFee?: number) {
+    const order = await this.orderRepo.findById(orderId);
     if (!order) throw new Error('Order not found');
 
-    if (order.state !== 'PICKED_UP' && order.state !== 'SALES_ORDER') {
-      throw new Error(`Return requires order to be Picked Up or in Sales Order state.`);
+    if (order.state !== 'PICKED_UP') {
+      throw new Error(`Return requires order to be Picked Up state.`);
     }
 
     const actualReturnAt = new Date();
     const scheduledReturnAt = new Date(order.scheduled_return_at);
     const isLate = actualReturnAt > scheduledReturnAt;
 
-    let calculatedLateFee = 0;
-    if (isLate) {
-      const diffMs = actualReturnAt.getTime() - scheduledReturnAt.getTime();
-      const diffDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
-
-      let dailyLateFeeRate = 25;
-      for (const item of order.order_items) {
-        if (item.product.late_fee_per_unit) {
-          dailyLateFeeRate = item.product.late_fee_per_unit;
-          break;
-        }
-      }
-
-      calculatedLateFee = diffDays * dailyLateFeeRate;
-    }
+    const calculatedLateFee = lateFee(order, actualReturnAt);
 
     // Calculate total security deposit held
     let depositAmount = 0;
@@ -284,59 +246,96 @@ export class OrderService {
       }
     }
 
-    const refundAmount = Math.max(0, depositAmount - calculatedLateFee);
+    const hasDamageFeeInput = damageFee !== undefined && damageFee !== null && !Number.isNaN(Number(damageFee));
+    const requestedDamageFee = hasDamageFeeInput ? Math.max(0, Number(damageFee)) : 0;
+    const damageFeeAmount = conditionPass ? 0 : hasDamageFeeInput ? requestedDamageFee : depositAmount;
 
-    if (depositAmount > 0) {
-      if (isLate && calculatedLateFee > 0) {
-        // Late return: penalty calculated & deducted from security deposit
-        const penaltyDeduction = Math.min(depositAmount, calculatedLateFee);
-        await orderRepo.createPayment({
+    let remainingDeposit = depositAmount;
+
+    if (calculatedLateFee > 0) {
+      const lateFeeDeducted = Math.min(remainingDeposit, calculatedLateFee);
+      const lateFeeDue = calculatedLateFee - lateFeeDeducted;
+      remainingDeposit -= lateFeeDeducted;
+
+      if (lateFeeDeducted > 0) {
+        await this.orderRepo.createPayment({
           order_id: orderId,
-          amount: penaltyDeduction,
+          amount: lateFeeDeducted,
           type: 'LATE_FEE',
           status: 'DEDUCTED',
           method: 'DEPOSIT_DEDUCTION',
           transaction_ref: `LATE_FEE_DEDUCTION_${Date.now()}`,
         });
+      }
 
-        await orderRepo.createPayment({
+      if (lateFeeDue > 0) {
+        await this.orderRepo.createPayment({
           order_id: orderId,
-          amount: refundAmount,
-          type: 'DEPOSIT',
-          status: refundAmount > 0 ? 'PARTIALLY_REFUNDED' : 'FORFEITED',
-          method: 'REFUND',
-          transaction_ref: `REFUND_DEP_BAL_${Date.now()}`,
-        });
-      } else {
-        // On-time return: Entire 100% security deposit returned to customer
-        await orderRepo.createPayment({
-          order_id: orderId,
-          amount: depositAmount,
-          type: 'DEPOSIT',
-          status: 'REFUNDED',
-          method: 'REFUND',
-          transaction_ref: `REFUND_DEP_FULL_${Date.now()}`,
+          amount: lateFeeDue,
+          type: 'LATE_FEE',
+          status: 'DUE',
+          method: 'BALANCE_DUE',
+          transaction_ref: `LATE_FEE_DUE_${Date.now()}`,
         });
       }
     }
 
-    await orderRepo.updateStockOnPickupOrReturn(orderId, true);
+    if (damageFeeAmount > 0) {
+      const damageFeeDeducted = Math.min(remainingDeposit, damageFeeAmount);
+      const damageFeeDue = damageFeeAmount - damageFeeDeducted;
+      remainingDeposit -= damageFeeDeducted;
 
-    await orderRepo.addPickupReturnLog({
+      if (damageFeeDeducted > 0) {
+        await this.orderRepo.createPayment({
+          order_id: orderId,
+          amount: damageFeeDeducted,
+          type: 'DAMAGE_FEE',
+          status: 'DEDUCTED',
+          method: 'DEPOSIT_DEDUCTION',
+          transaction_ref: `DAMAGE_FEE_DEDUCTION_${Date.now()}`,
+        });
+      }
+
+      if (damageFeeDue > 0) {
+        await this.orderRepo.createPayment({
+          order_id: orderId,
+          amount: damageFeeDue,
+          type: 'DAMAGE_FEE',
+          status: 'DUE',
+          method: 'BALANCE_DUE',
+          transaction_ref: `DAMAGE_FEE_DUE_${Date.now()}`,
+        });
+      }
+    }
+
+    if (depositAmount > 0) {
+      await this.orderRepo.createPayment({
+        order_id: orderId,
+        amount: remainingDeposit,
+        type: 'DEPOSIT',
+        status: remainingDeposit > 0 ? (calculatedLateFee > 0 || damageFeeAmount > 0 ? 'PARTIALLY_REFUNDED' : 'REFUNDED') : 'FORFEITED',
+        method: 'REFUND',
+        transaction_ref: `REFUND_DEP_BAL_${Date.now()}`,
+      });
+    }
+
+    await this.orderRepo.updateStockOnPickupOrReturn(orderId, true);
+
+    await this.orderRepo.addPickupReturnLog({
       order_id: orderId,
       type: 'RETURN',
-      condition_notes: notes || (conditionPass ? 'Returned on-time in pristine condition.' : 'Returned with notes/inspection check.'),
+      condition_notes: notes || (conditionPass ? 'Returned on-time in pristine condition.' : damageFeeAmount > 0 ? `Returned with notes/inspection check. Damage fee ₹${damageFeeAmount} applied.` : 'Returned with notes/inspection check.'),
     });
 
-    return orderRepo.updateState(orderId, 'RETURNED', actualReturnAt, isLate);
+    return this.orderRepo.updateState(orderId, 'RETURNED', actualReturnAt, isLate);
   }
 
   async cancelOrder(orderId: string) {
-    const order = await orderRepo.findById(orderId);
+    const order = await this.orderRepo.findById(orderId);
     if (!order) throw new Error('Order not found');
-    if (order.state === 'RETURNED') {
-      throw new Error(`Cannot cancel an order that has already been returned.`);
+    if (!['QUOTATION', 'QUOTATION_SENT', 'SALES_ORDER'].includes(order.state)) {
+      throw new Error(`Only pending or confirmed rentals can be cancelled.`);
     }
-    return orderRepo.updateState(orderId, 'CANCELLED');
+    return this.orderRepo.updateState(orderId, 'CANCELLED');
   }
 }

@@ -216,7 +216,7 @@ export const AdminDashboard: React.FC = () => {
   // Toggle Product Published Status
   const toggleProductPublishedMutation = useMutation({
     mutationFn: async ({ productId, isPublished }: { productId: string; isPublished: boolean }) => {
-      await api.patch(`/products/${productId}`, { is_published: isPublished });
+      await api.patch(`/products/${productId}/publish`, { isPublished });
     },
     onSuccess: () => {
       refetchProducts();

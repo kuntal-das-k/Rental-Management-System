@@ -6,7 +6,10 @@ const router = Router();
 const controller = new ProductController();
 
 // Public routes
-router.get('/', controller.getProducts);
+router.get('/', (req, res, next) => {
+  if (req.headers.authorization) return authenticateToken(req, res, next);
+  next();
+}, controller.getProducts);
 router.get('/attributes', controller.getAttributes);
 router.get('/categories', controller.getCategories);
 router.get('/:id', controller.getProductById);

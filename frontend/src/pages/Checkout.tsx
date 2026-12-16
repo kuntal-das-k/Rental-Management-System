@@ -87,9 +87,15 @@ export const Checkout: React.FC = () => {
     discountAmount = discountValue;
   }
 
-  const totalAmount = Math.max(0, itemsSubtotal - discountAmount) + depositsTotal;
+  const rental = Math.round(Math.max(0, itemsSubtotal - discountAmount) * 100) / 100;
+  const totalAmount = Math.round((rental + depositsTotal) * 100) / 100;
 
   const handleMockedPayment = async () => {
+    if (!user) return navigate('/login');
+    if (items.some(item => item.startDate !== mainItem.startDate || item.endDate !== mainItem.endDate ||
+        item.product.vendor_id !== mainItem.product.vendor_id)) {
+      return alert('Remove items with different vendors or dates before checkout.');
+    }
     setIsProcessing(true);
 
     try {
@@ -113,14 +119,13 @@ export const Checkout: React.FC = () => {
         scheduled_pickup_at: mainItem.startDate,
         scheduled_return_at: mainItem.endDate,
         pickup_type: pickupType,
+        checkout: true,
+        couponCode,
+        expectedTotal: totalAmount,
         items: orderItems,
       });
 
       const newOrder = res.data.data;
-
-      // 4. Confirm order & generate invoice
-      await api.patch(`/orders/${newOrder.id}/confirm`);
-      const invRes = await api.post(`/orders/${newOrder.id}/create-invoice`);
 
       await queryClient.invalidateQueries();
 
@@ -131,7 +136,7 @@ export const Checkout: React.FC = () => {
         navigate('/thank-you', {
           state: {
             order: newOrder,
-            invoice: invRes.data.data,
+            invoice: newOrder.invoices[0],
             totalPaid: totalAmount,
           },
         });

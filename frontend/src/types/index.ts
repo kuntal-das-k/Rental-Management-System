@@ -73,6 +73,11 @@ export interface Order {
   is_late: boolean;
   created_at: string;
   order_items: OrderItem[];
+  pickup_return_logs?: { type: string; timestamp: string }[];
   invoices?: { id: string; invoice_number: string; status: string; pdf_url?: string }[];
   payments?: { id: string; amount: number; type: string; status?: string; method: string; transaction_ref?: string }[];
+}
+
+export function returnRequest(order: Order) {
+  return order.pickup_return_logs?.find(log => log.type === 'RETURN_REQUESTED');
 }

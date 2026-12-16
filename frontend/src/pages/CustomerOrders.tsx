@@ -1,3 +1,5 @@
+import { returnRequest } from '../types';
+import { downloadInvoice } from '../api/client';
 import React, { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -78,7 +80,7 @@ const STATE_CONFIG: Record<
 const ODOO_STEPS = [
   { key: 'QUOTATION', label: 'Quotation Created' },
   { key: 'QUOTATION_SENT', label: 'Quotation Sent' },
-  { key: 'SALES_ORDER', label: 'Sales Order' },
+  { key: 'SALES_ORDER', label: 'Confirmed' },
   { key: 'PICKED_UP', label: 'Picked Up' },
   { key: 'RETURNED', label: 'Returned' },
 ];
@@ -130,13 +132,29 @@ export const CustomerOrders: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   const { data: ordersData, isLoading, refetch } = useQuery({
-    queryKey: ['customer-orders'],
+    queryKey: ['customer-orders', user?.id],
+    refetchInterval: 5000,
     queryFn: async () => {
       const res = await api.get('/orders');
       return (res.data.data as Order[]) || [];
     },
     enabled: !!user,
   });
+
+  const [requesting, setRequesting] = useState<string | null>(null);
+
+  async function requestReturn(order: Order) {
+    if (!window.confirm('Request a return for all items in this rental? The vendor will inspect them at handover.')) return;
+    setRequesting(order.id);
+    try {
+      await api.patch(`/orders/${order.id}/request-return`);
+      await refetch();
+    } catch (error: any) {
+      alert(error.response?.data?.error || 'Unable to request a return. Try again.');
+    } finally {
+      setRequesting(null);
+    }
+  }
 
   const handleConfirmOrder = async (orderId: string) => {
     try {
@@ -232,7 +250,7 @@ export const CustomerOrders: React.FC = () => {
               My Rental Orders & Bookings
             </h1>
             <p className="text-xs text-slate-500 font-semibold leading-relaxed max-w-xl">
-              Track quotation states, pickup/return schedules, security deposits, and official Odoo-generated invoices.
+              Track pickups, returns, deposits and invoices.
             </p>
           </div>
 
@@ -349,8 +367,13 @@ export const CustomerOrders: React.FC = () => {
               const StateIcon = config.icon;
               const isExpanded = expandedOrderId === order.id;
 
-              // Calculate current step index for Odoo Workflow Timeline
-              const currentStepIndex = ODOO_STEPS.findIndex((s) => s.key === order.state);
+              const request = returnRequest(order);
+              const pending = request && order.state === 'PICKED_UP';
+              const steps = ODOO_STEPS.filter(step => !step.key.startsWith('QUOTATION') || order.state.startsWith('QUOTATION'));
+              if (request || order.state !== 'RETURNED') {
+                steps.splice(-1, 0, { key: 'RETURN_REQUESTED', label: 'Return requested' });
+              }
+              const currentStepIndex = steps.findIndex(step => step.key === (pending ? 'RETURN_REQUESTED' : order.state));
 
               return (
                 <div
@@ -393,9 +416,9 @@ export const CustomerOrders: React.FC = () => {
                             #ORD-{order.id.slice(0, 8).toUpperCase()}
                           </span>
                           <span className={`px-3 py-0.5 rounded-full text-[10px] font-black uppercase ${config.bg} ${config.color} ${config.border} border`}>
-                            ● {config.label}
+                            ● {pending ? 'Awaiting inspection' : config.label}
                           </span>
-                          {order.is_late && (
+                          {order.is_late && order.state === 'PICKED_UP' && (
                             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-800 border border-rose-200 flex items-center gap-1">
                               <AlertTriangle className="w-3 h-3 text-rose-600" /> OVERDUE
                             </span>
@@ -441,7 +464,7 @@ export const CustomerOrders: React.FC = () => {
                   {/* Odoo Rental State Machine Progress Bar */}
                   {order.state !== 'CANCELLED' && (
                     <div className="px-6 py-3 bg-slate-50 border-t border-b border-slate-100 flex items-center justify-between gap-2 overflow-x-auto text-[11px] font-extrabold">
-                      {ODOO_STEPS.map((step, idx) => {
+                      {steps.map((step, idx) => {
                         const isDone = currentStepIndex >= idx;
                         const isCurrent = currentStepIndex === idx;
                         return (
@@ -460,12 +483,35 @@ export const CustomerOrders: React.FC = () => {
                             <span className={isCurrent ? 'text-slate-900 font-black' : isDone ? 'text-slate-700' : 'text-slate-400'}>
                               {step.label}
                             </span>
-                            {idx < ODOO_STEPS.length - 1 && (
+                            {idx < steps.length - 1 && (
                               <div className={`w-8 h-0.5 ${isDone ? 'bg-emerald-500' : 'bg-slate-200'}`} />
                             )}
                           </div>
                         );
                       })}
+                    </div>
+                  )}
+
+                  {['SALES_ORDER', 'PICKED_UP', 'RETURNED'].includes(order.state) && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 text-sm text-slate-700">
+                      <div aria-live="polite">
+                        {order.state === 'SALES_ORDER' && 'Waiting for handover. You can request a return once the vendor confirms pickup.'}
+                        {order.state === 'PICKED_UP' && (request ? (
+                          <>
+                            <strong>Return requested on {new Date(request.timestamp).toLocaleString()}</strong>
+                            <p>Hand the items to {order.vendor?.company_name || 'the vendor'} for inspection. The original deadline still applies.</p>
+                          </>
+                        ) : 'Ready to return your rental? Request a return before handing it back.' )}
+                        {order.state === 'RETURNED' && (
+                          <strong>Return completed {order.actual_return_at && new Date(order.actual_return_at).toLocaleString()}. Expand for payment details.</strong>
+                        )}
+                      </div>
+                      {order.state === 'PICKED_UP' && !request && (
+                        <button disabled={!!requesting} onClick={() => requestReturn(order)}
+                          className="rounded-xl bg-slate-900 px-5 py-3 text-xs font-bold text-white disabled:opacity-50">
+                          {requesting === order.id ? 'Sending…' : 'Request return'}
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -589,7 +635,8 @@ export const CustomerOrders: React.FC = () => {
                                     ? '🛡 Deposit'
                                     : p.type === 'LATE_FEE'
                                     ? '⚠️ Late Fee Penalty'
-                                    : '💳 Rental Fee'}
+                                    : p.type === 'DAMAGE_FEE' ? 'Damage fee' : 'Rental fee'}
+                                  {p.status && ' · ' + p.status.replace(/_/g, ' ').toLowerCase()}
                                 </span>
                                 <span
                                   className={`font-black ${
@@ -615,17 +662,12 @@ export const CustomerOrders: React.FC = () => {
                           </div>
                           <div className="flex items-center gap-2 flex-wrap">
                             {order.invoices.map((inv) => (
-                              <a
-                                key={inv.id}
-                                href={inv.pdf_url ? `http://localhost:5000${inv.pdf_url}` : '#'}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-100 hover:bg-emerald-200 text-emerald-800 border border-emerald-200 text-xs font-extrabold transition-colors shadow-2xs"
+                              <button key={inv.id} onClick={() => downloadInvoice(order.id, inv.id)} className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-100 hover:bg-emerald-200 text-emerald-800 border border-emerald-200 text-xs font-extrabold transition-colors shadow-2xs"
                               >
                                 <FileText className="w-3.5 h-3.5" />
                                 <span>Download PDF ({inv.invoice_number})</span>
                                 <ExternalLink className="w-3 h-3" />
-                              </a>
+                              </button>
                             ))}
                           </div>
                         </div>

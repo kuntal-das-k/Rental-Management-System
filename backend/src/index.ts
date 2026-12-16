@@ -30,7 +30,14 @@ if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
 if (!fs.existsSync(invoicesDir)) fs.mkdirSync(invoicesDir, { recursive: true });
 
 // Static file serving for images & generated PDF invoices
-app.use('/uploads', express.static(uploadsDir));
+app.use('/uploads', (req, res, next) => {
+  try {
+    if (!/\.(png|webp|jpe?g|gif)$/i.test(decodeURIComponent(req.path))) return res.sendStatus(404);
+    next();
+  } catch {
+    res.sendStatus(400);
+  }
+}, express.static(uploadsDir));
 
 // API Router Mounts (REST versioned under /api/v1/)
 app.use('/api/v1/auth', authRoutes);
@@ -57,7 +64,7 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
   });
 });
 
-app.listen(config.port, () => {
+if (require.main === module) app.listen(config.port, () => {
   console.log(`⚡ TwinSix Rentals API Server listening on port ${config.port}`);
 });
 

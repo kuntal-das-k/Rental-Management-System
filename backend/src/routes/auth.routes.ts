@@ -6,6 +6,10 @@ const router = Router();
 const controller = new AuthController();
 
 router.post('/login', controller.login);
+router.get('/google/client', (_req, res) => {
+  res.json({ clientId: process.env.GOOGLE_CLIENT_ID || null });
+});
+router.post('/google', controller.googleLogin);
 router.post('/signup/customer', controller.signupCustomer);
 router.post('/signup/vendor', controller.signupVendor);
 router.post('/reset-password', controller.resetPassword);

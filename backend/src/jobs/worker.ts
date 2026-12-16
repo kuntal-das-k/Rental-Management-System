@@ -1,3 +1,4 @@
+import { lateFee } from '../services/lateFee';
 import { Queue, Worker } from 'bullmq';
 import { redis, prisma } from '../config';
 
@@ -16,7 +17,7 @@ export async function processOverdueRentals() {
 
   const overdueOrders = await prisma.order.findMany({
     where: {
-      state: { in: ['SALES_ORDER', 'PICKED_UP'] },
+      state: 'PICKED_UP',
       scheduled_return_at: { lt: now },
     },
     include: {
@@ -39,22 +40,8 @@ export async function processOverdueRentals() {
       data: { is_late: true },
     });
 
-    const diffMs = now.getTime() - new Date(order.scheduled_return_at).getTime();
-    const overdueDays = Math.max(1, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
-
-    let rate = 25;
-    for (const item of order.order_items) {
-      if (item.product.late_fee_rules && item.product.late_fee_rules.length > 0) {
-        rate = item.product.late_fee_rules[0].rate;
-        break;
-      } else if (item.product.late_fee_per_unit) {
-        rate = item.product.late_fee_per_unit;
-        break;
-      }
-    }
-
-    const calculatedFee = overdueDays * rate;
-    console.log(`Order ${order.id} is overdue by ${overdueDays} days. Calculated late fee: $${calculatedFee}`);
+    const calculatedFee = lateFee(order, now);
+    console.log(`Order ${order.id} is overdue. Calculated late fee: INR ${calculatedFee}`);
   }
 }
 

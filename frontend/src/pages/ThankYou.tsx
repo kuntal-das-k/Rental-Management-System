@@ -1,3 +1,4 @@
+import { downloadInvoice } from '../api/client';
 import React from 'react';
 import { useLocation, Link } from 'react-router-dom';
 import { NavbarHeader } from '../components/home/NavbarHeader';
@@ -20,7 +21,7 @@ export const ThankYou: React.FC = () => {
   const invoice = state.invoice;
   const totalPaid = state.totalPaid || 0;
 
-  const pdfUrl = invoice?.pdf_url ? `http://localhost:5000${invoice.pdf_url}` : null;
+
 
   return (
     <div className="min-h-screen bg-[#FAFAFA] text-slate-900 flex flex-col font-sans selection:bg-slate-900 selection:text-white">
@@ -105,16 +106,12 @@ export const ThankYou: React.FC = () => {
 
               {/* Download Invoice Button */}
               <div className="pt-2">
-                {pdfUrl ? (
-                  <a
-                    href={pdfUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-full bg-slate-950 hover:bg-slate-800 text-white font-semibold text-xs py-3.5 rounded-full transition-all shadow-sm flex items-center justify-center space-x-2"
+                {invoice?.pdf_url ? (
+                  <button onClick={() => downloadInvoice(order.id, invoice.id)} className="w-full bg-slate-950 hover:bg-slate-800 text-white font-semibold text-xs py-3.5 rounded-full transition-all shadow-sm flex items-center justify-center space-x-2"
                   >
                     <Download className="w-4 h-4" />
                     <span>Download Official PDF Invoice</span>
-                  </a>
+                  </button>
                 ) : (
                   <button
                     onClick={() => alert('Official PDF invoice copy generated.')}

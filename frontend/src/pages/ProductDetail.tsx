@@ -37,7 +37,9 @@ export const ProductDetail: React.FC = () => {
 
   const [selectedImageIndex, setSelectedImageIndex] = useState<number>(0);
   const [startDate, setStartDate] = useState<string>(format(new Date(), 'yyyy-MM-dd'));
-  const [endDate, setEndDate] = useState<string>(format(addDays(new Date(), 3), 'yyyy-MM-dd'));
+  const requestedDays = Number(new URLSearchParams(window.location.search).get('days'));
+  const initialDays = [1, 7, 30, 90].includes(requestedDays) ? requestedDays : 3;
+  const [endDate, setEndDate] = useState<string>(format(addDays(new Date(), initialDays), 'yyyy-MM-dd'));
   const [quantity, setQuantity] = useState<number>(1);
   const [couponInput, setCouponInput] = useState<string>('');
   const [couponMessage, setCouponMessage] = useState<{ text: string; error?: boolean } | null>(null);

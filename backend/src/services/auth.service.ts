@@ -1,8 +1,12 @@
+import { randomBytes } from 'node:crypto';
+import { OAuth2Client } from 'google-auth-library';
 import { UserRepository } from '../repositories/user.repository';
 import { validatePasswordStrength, hashPassword, comparePassword } from '../utils/password';
 import { generateTokens } from '../utils/jwt';
-import { prisma } from '../config';
+import jwt from 'jsonwebtoken';
+import { config, prisma } from '../config';
 
+const google = new OAuth2Client();
 const userRepo = new UserRepository();
 
 function validateEmail(email: string): { valid: boolean; message: string } {
@@ -60,6 +64,40 @@ export class AuthService {
       throw new Error('Invalid User ID or Password');
     }
 
+    return this.session(user);
+  }
+
+  async googleLogin(credential: string) {
+    const audience = process.env.GOOGLE_CLIENT_ID;
+    if (!audience || typeof credential !== 'string' || !credential) throw new Error('Missing credentials');
+    const ticket = await google.verifyIdToken({ idToken: credential, audience });
+    const profile = ticket.getPayload();
+    if (!profile?.sub || !profile.email || profile.email_verified !== true) {
+      throw new Error('Google email verification required');
+    }
+
+    // Stable Google subject keeps separate accounts from linking by email alone.
+    const id = 'google:' + profile.sub;
+    const email = profile.email.trim().toLowerCase();
+    const user = await prisma.user.upsert({
+      where: { id },
+      update: {},
+      create: {
+        id, email, role: 'CUSTOMER',
+        first_name: profile.given_name || profile.name || 'Customer',
+        last_name: profile.family_name || '',
+        name: profile.name || email,
+        password_hash: await hashPassword(randomBytes(32).toString('hex')),
+      },
+      include: { vendor_profile: true },
+    });
+    if (!user.is_active || user.role !== 'CUSTOMER' || user.email !== email) {
+      throw new Error('Customer access unavailable');
+    }
+    return this.session(user);
+  }
+
+  private session(user: NonNullable<Awaited<ReturnType<UserRepository['findByEmail']>>>) {
     const tokens = generateTokens({
       userId: user.id,
       email: user.email,
@@ -180,38 +218,55 @@ export class AuthService {
       passwordHash,
     });
 
-    const tokens = generateTokens({
-      userId: user.id,
-      email: user.email,
-      role: user.role as any,
-      vendorId: user.vendor_profile?.id,
-    });
-
-    return {
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        vendorId: user.vendor_profile?.id,
-        companyName: user.vendor_profile?.company_name,
-      },
-      ...tokens,
-    };
+    return this.session(user);
   }
 
-  async resetPassword(email: string) {
-    const user = await userRepo.findByEmail(email);
-    if (!user) {
-      throw new Error('User email not found');
+  async resetPassword(email: string, token?: string, password?: string) {
+    if (!validateEmail(email).valid) throw new Error('Enter a valid email address');
+    const user = await prisma.user.findUnique({ where: { email: email.trim().toLowerCase() } });
+    const invalid = 'Reset link is invalid or expired';
+    if (token !== undefined) {
+      if (!user?.is_active || !token) throw new Error(invalid);
+      try {
+        jwt.verify(token, config.jwtSecret + user.password_hash, {
+          audience: 'password-reset', subject: user.id, algorithms: ['HS256'],
+        });
+      } catch {
+        throw new Error(invalid);
+      }
+      if (typeof password !== 'string') throw new Error('Enter a new password');
+      const validation = validatePasswordStrength(password);
+      if (!validation.valid) throw new Error(validation.message);
+      const changed = await prisma.user.updateMany({
+        where: { id: user.id, password_hash: user.password_hash },
+        data: { password_hash: await hashPassword(password) },
+      });
+      if (!changed.count) throw new Error(invalid);
+      return { message: 'Password updated. Sign in with your new password.' };
     }
 
-    const resetToken = Math.random().toString(36).substring(2, 15);
-    console.log(`[RESET PASSWORD LINK LOG]: Reset link for ${email}: http://localhost:3000/reset-password?token=${resetToken}&email=${encodeURIComponent(email)}`);
-
-    return {
-      message: 'The password reset link has been sent to your email',
-    };
+    const { RESEND_API_KEY, RESET_FROM_EMAIL } = process.env;
+    if (!RESEND_API_KEY || !RESET_FROM_EMAIL) throw new Error('Password reset email is not configured.');
+    if (user?.is_active) {
+      const link = new URL('/reset-password', config.frontendUrl);
+      link.hash = new URLSearchParams({
+        email: user.email,
+        token: jwt.sign({}, config.jwtSecret + user.password_hash, {
+          subject: user.id, audience: 'password-reset', expiresIn: '15m',
+        }),
+      }).toString();
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + RESEND_API_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          from: RESET_FROM_EMAIL, to: [user.email], subject: 'Reset your TwinSix password',
+          text: 'Use this link within 15 minutes to set a new password: ' + link.href,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!response.ok) throw new Error('Unable to send reset email. Please try again later.');
+    }
+    return { message: 'If your account is active, check your email for a reset link.' };
   }
 
   async getAllUsers() {

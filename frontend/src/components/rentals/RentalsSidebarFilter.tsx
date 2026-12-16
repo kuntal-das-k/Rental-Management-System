@@ -207,7 +207,7 @@ export const RentalsSidebarFilter: React.FC<RentalsSidebarFilterProps> = ({
 
         {openDuration && (
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            {['Daily', 'Monthly', 'Quarterly'].map((dur) => {
+            {['Daily', 'Weekly', 'Monthly', 'Quarterly'].map((dur) => {
               const isActive = selectedDuration === dur;
               return (
                 <button
@@ -233,7 +233,7 @@ export const RentalsSidebarFilter: React.FC<RentalsSidebarFilterProps> = ({
           onClick={() => setOpenPrice(!openPrice)}
           className="w-full flex items-center justify-between text-xs font-extrabold text-neutral-900 tracking-wide uppercase text-left"
         >
-          <span>Price Range</span>
+          <span>Daily Price Range</span>
           <ChevronDown
             className={`w-4 h-4 text-neutral-500 transition-transform ${openPrice ? '' : '-rotate-90'}`}
           />

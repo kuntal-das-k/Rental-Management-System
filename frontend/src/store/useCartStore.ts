@@ -34,6 +34,11 @@ export const useCartStore = create<CartState>((set) => ({
 
   addItem: (newItem) =>
     set((state) => {
+      if (state.items.some(item => item.product.vendor_id !== newItem.product.vendor_id ||
+          item.startDate !== newItem.startDate || item.endDate !== newItem.endDate)) {
+        window.alert('Complete or clear your cart before changing vendors or rental dates.');
+        return state;
+      }
       const existingIndex = state.items.findIndex((i) => i.product.id === newItem.product.id);
       let updatedItems = [...state.items];
       if (existingIndex >= 0) {

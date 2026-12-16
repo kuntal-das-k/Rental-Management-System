@@ -1,3 +1,4 @@
+import { returnRequest } from '../types';
 import React from 'react';
 import { Order, OrderState } from '../types';
 import { FileText, Send, CheckCircle2, Truck, RotateCcw, AlertTriangle, FileSpreadsheet } from 'lucide-react';
@@ -132,7 +133,7 @@ export const OrdersKanban: React.FC<OrdersKanbanProps> = ({
                             onClick={() => onOpenReturnModal(order)}
                             className="px-2.5 py-1 text-[10px] font-bold bg-emerald-100 text-emerald-800 hover:bg-emerald-200 border border-emerald-300 rounded-lg transition-colors"
                           >
-                            Return
+                            {returnRequest(order) ? 'Return requested · Inspect' : 'Return'}
                           </button>
                         )}
                       </div>

@@ -9,7 +9,7 @@ router.get('/', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const customerId = req.user!.userId;
     const wishlist = await prisma.wishlist.findMany({
-      where: { customer_id: customerId },
+      where: { customer_id: customerId, product: { is_published: true } },
       include: {
         product: {
           include: { category: true, vendor: { select: { company_name: true } } },

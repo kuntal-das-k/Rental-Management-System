@@ -86,6 +86,8 @@ export const RentalsPage: React.FC = () => {
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
   }, [apiProducts]);
 
+  const durationDays = ({ Weekly: 7, Monthly: 30, Quarterly: 90 } as Record<string, number>)[filterStore.selectedDuration] || 1;
+
   // Format cards
   const catalogCards: CatalogCardProps[] = useMemo(() => {
     return apiProducts
@@ -94,8 +96,9 @@ export const RentalsPage: React.FC = () => {
         id: p.id,
         title: p.name,
         description: p.description || 'Curated high-end rental item for your lifestyle requirements.',
-        price: p.sales_price || 45,
-        billingCycle: filterStore.selectedDuration === 'Monthly' ? '/ month' : '/ day',
+        price: p.sales_price * durationDays,
+        durationDays,
+        billingCycle: durationDays === 1 ? '/ day' : `/ ${durationDays} days`,
         isNew: idx % 2 === 0,
         imageUrl: p.image_urls?.[0] || 'https://images.unsplash.com/photo-1516035069371-29a1b244cc32?auto=format&fit=crop&w=800&q=80',
         vendorName: (p as any).vendor?.company_name || 'Verified Vendor',

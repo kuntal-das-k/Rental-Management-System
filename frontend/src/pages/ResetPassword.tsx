@@ -4,7 +4,10 @@ import { api } from '../api/client';
 import { ArrowUpRight, AlertCircle, CheckCircle2 } from 'lucide-react';
 
 export const ResetPassword: React.FC = () => {
-  const [email, setEmail] = useState('');
+  const params = new URLSearchParams(window.location.hash.slice(1));
+  const token = params.get('token');
+  const [password, setPassword] = useState('');
+  const [email, setEmail] = useState(params.get('email') || '');
   const [successMessage, setSuccessMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -16,7 +19,7 @@ export const ResetPassword: React.FC = () => {
     setIsLoading(true);
 
     try {
-      const res = await api.post('/auth/reset-password', { email });
+      const res = await api.post('/auth/reset-password', token ? { email, token, password } : { email });
       setSuccessMessage(res.data.data.message || 'The password reset link has been sent to your email');
     } catch (err: any) {
       setErrorMessage(err.response?.data?.error || 'User email address not found');
@@ -91,7 +94,7 @@ export const ResetPassword: React.FC = () => {
             <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200/80 text-center space-y-4">
               <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
               <div className="space-y-1">
-                <h3 className="text-sm font-extrabold text-slate-900">Reset Link Dispatched</h3>
+                <h3 className="text-sm font-extrabold text-slate-900">{token ? 'Password updated' : 'Check your email'}</h3>
                 <p className="text-xs text-slate-500 font-medium">{successMessage}</p>
               </div>
               <Link
@@ -104,13 +107,13 @@ export const ResetPassword: React.FC = () => {
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="border border-slate-200 focus-within:border-slate-900 rounded-2xl px-4 py-2 bg-white transition-all">
-                <label className="block text-[10px] font-medium text-slate-400 uppercase tracking-wider">Email address</label>
+                <label className="block text-[10px] font-medium text-slate-400 uppercase tracking-wider">{token ? 'New password' : 'Email address'}</label>
                 <input
-                  type="email"
+                  type={token ? 'password' : 'email'}
                   required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@example.com"
+                  value={token ? password : email}
+                  onChange={(e) => token ? setPassword(e.target.value) : setEmail(e.target.value)}
+                  placeholder={token ? '8+ characters, uppercase, lowercase and symbol' : 'name@example.com'}
                   className="w-full text-xs font-semibold text-slate-900 bg-transparent outline-none placeholder:text-slate-300 py-1"
                 />
               </div>
@@ -120,7 +123,7 @@ export const ResetPassword: React.FC = () => {
                 disabled={isLoading}
                 className="w-full py-3.5 rounded-2xl bg-slate-950 hover:bg-slate-800 text-white font-semibold text-xs transition-all shadow-sm active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed mt-2"
               >
-                {isLoading ? 'Verifying...' : 'Send reset link'}
+                {isLoading ? 'Verifying...' : token ? 'Update password' : 'Send reset link'}
               </button>
             </form>
           )}

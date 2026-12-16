@@ -15,6 +15,7 @@ export interface InvoicePDFData {
     unitPrice: number;
     lineTotal: number;
   }[];
+  deposit: number;
   totalAmount: number;
   pickupDate: Date;
   returnDate: Date;
@@ -68,11 +69,15 @@ export async function generateInvoicePDF(data: InvoicePDFData): Promise<string> 
 
     data.items.forEach((item, index) => {
       doc.fontSize(10).fillColor('#1E293B')
-         .text(`${index + 1}. ${item.name} | Qty: ${item.quantity} x $${item.unitPrice.toFixed(2)} = $${item.lineTotal.toFixed(2)}`);
+         .text(`${index + 1}. ${item.name} | Qty: ${item.quantity} | Daily INR ${item.unitPrice.toFixed(2)} | Rental INR ${item.lineTotal.toFixed(2)}`);
     });
 
     doc.moveDown();
-    doc.fontSize(14).fillColor('#059669').text(`Total Amount: $${data.totalAmount.toFixed(2)}`, { align: 'right' });
+    const subtotal = data.items.reduce((sum, item) => sum + item.lineTotal, 0);
+    const discount = subtotal + data.deposit - data.totalAmount;
+    if (discount > 0.005) doc.text(`Discount: INR ${discount.toFixed(2)}`);
+    doc.text(`Refundable deposit: INR ${data.deposit.toFixed(2)}`);
+    doc.fontSize(14).fillColor('#059669').text(`Total Amount: INR ${data.totalAmount.toFixed(2)}`, { align: 'right' });
 
     doc.moveDown(2);
     doc.fontSize(9).fillColor('#94A3B8').text('Thank you for renting with TwinSix Rentals Marketplace!', { align: 'center' });
