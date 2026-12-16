@@ -1,4 +1,4 @@
-import path from 'path';
+import { OrderService } from '../services/order.service';
 import { Router } from 'express';
 import { OrderController } from '../controllers/order.controller';
 import { prisma } from '../config';
@@ -27,11 +27,10 @@ router.use('/:id', async (req: AuthenticatedRequest, res, next) => {
 router.get('/', controller.getOrders);
 router.get('/:id/invoices/:invoiceId', async (req, res, next) => {
   try {
-    const invoice = await prisma.invoice.findFirst({
-      where: { id: req.params.invoiceId, order_id: req.params.id },
-    });
-    if (!invoice?.pdf_url) return res.sendStatus(404);
-    res.download(path.join(process.cwd(), 'uploads', 'invoices', path.basename(invoice.pdf_url)));
+    const pdf = await new OrderService().invoicePDF(req.params.id, req.params.invoiceId);
+    if (!pdf) return res.sendStatus(404);
+    res.set('Cache-Control', 'private, no-store');
+    res.attachment('invoice-' + req.params.invoiceId + '.pdf').send(pdf);
   } catch (error) {
     next(error);
   }

@@ -12,7 +12,12 @@ export class OrderService {
   }
 
   async getOrders(filters: any) {
-    return this.orderRepo.findAll(filters);
+    const result = await this.orderRepo.findAll(filters);
+    const now = new Date();
+    for (const order of result.orders) {
+      if (order.state === 'PICKED_UP') order.is_late = order.scheduled_return_at < now;
+    }
+    return result;
   }
 
   async getOrderById(id: string) {
@@ -157,7 +162,20 @@ export class OrderService {
 
     const invoice = await this.orderRepo.createInvoice(orderId);
 
-    const finalPdfUrl = await generateInvoicePDF({
+    const finalPdfUrl = '/orders/' + orderId + '/invoices/' + invoice.id;
+    await this.db.invoice.update({
+      where: { id: invoice.id },
+      data: { pdf_url: finalPdfUrl },
+    });
+
+    return { ...invoice, pdf_url: finalPdfUrl };
+  }
+
+  async invoicePDF(orderId: string, invoiceId: string) {
+    const order = await this.getOrderById(orderId);
+    const invoice = order.invoices.find(item => item.id === invoiceId);
+    if (!invoice) return null;
+    return generateInvoicePDF({
       invoiceNumber: invoice.invoice_number,
       issuedAt: invoice.issued_at,
       customerName: order.customer.name,
@@ -174,15 +192,8 @@ export class OrderService {
       totalAmount: order.total_amount,
       pickupDate: order.scheduled_pickup_at,
       returnDate: order.scheduled_return_at,
-      status: 'POSTED',
+      status: invoice.status,
     });
-
-    await this.db.invoice.update({
-      where: { id: invoice.id },
-      data: { pdf_url: finalPdfUrl },
-    });
-
-    return { ...invoice, pdf_url: finalPdfUrl };
   }
 
   async markPickedUp(orderId: string, notes?: string) {

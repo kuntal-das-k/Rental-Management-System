@@ -12,6 +12,17 @@
 
 ---
 
+## Free interview demo deployment
+
+Use a dedicated, empty Neon PostgreSQL database. Keep its direct connection string private. The cloud build derives a PostgreSQL schema from the local SQLite models. Run cloud builds on the host, since generating a client changes the provider in that installation.
+
+1. Create a Render Free Node web service from `main` with root `backend`, build `npm ci --include=dev && npm run build:cloud`, start `npm run start:cloud`, and health path `/api/v1/health`. Use Node 22.x.
+2. Set `NODE_ENV=production`, `DATABASE_URL` (direct Neon URL including SSL), independent random `JWT_SECRET` and `JWT_REFRESH_SECRET` values of at least 32 characters each, and a private `DEMO_PASSWORD` of at least 12 characters before first start. The cloud start command syncs tables and initializes sample data once if users and products are empty. Without the demo password it skips sample data. Changing this variable later does not reset existing accounts. Use only fictional data in the public demo.
+3. Confirm `/api/v1/products?isPublished=true&limit=1` returns a product. Import the same repo into Vercel with root `frontend`, preset Vite, and `VITE_API_URL=https://YOUR-SERVICE.onrender.com/api/v1`. Set `FRONTEND_URL` on Render to the final HTTPS frontend origin.
+4. For Google login, set `GOOGLE_CLIENT_ID` on Render and authorize the frontend origin in Google Cloud. Email delivery requires the Resend settings below.
+
+The demo renders invoices from current records on download. It computes overdue status when listing active rentals and settles fees at return. It does not run a separate Redis worker. Free services may sleep when idle.
+
 ## Quick Start with Docker Compose
 
 To start the entire application suite (Database, Cache, API Server, Worker, Frontend):
@@ -62,7 +73,7 @@ npm run prisma:seed
    - **Kanban Board:** Color-coded columns per order state with quick action buttons.
    - **Scheduler Calendar:** Monthly vendor view showing `Booked`, `Pick up`, `Due Return`, and `Late Delivery` events.
    - **Condition Inspection Checklist:** Interactive pass/fail inspection modal on pickup and return.
-   - **PDF Invoice Generator:** PDFKit invoice generator producing official PDFs stored under `/uploads/invoices/`.
+   - **PDF Invoice Generator:** PDFKit renders a PDF on demand after verifying order access.
    - **Reusable Bar Chart:** Dynamic reporting chart accepting metric keys (`Revenue`, `Order Count`) and date-range filters.
 
 ---

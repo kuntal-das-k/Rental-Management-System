@@ -19,6 +19,7 @@ dev.db
 dev.db-journal
 *.db
 backend/prisma/dev.db
+backend/prisma/cloud.prisma
 uploads/
 backend/uploads/
 

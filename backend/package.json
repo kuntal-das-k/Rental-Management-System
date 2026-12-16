@@ -7,6 +7,8 @@
     "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
     "worker": "ts-node-dev --respawn --transpile-only src/jobs/worker.ts",
     "build": "tsc",
+    "build:cloud": "node cloud-schema.js && prisma generate --schema prisma/cloud.prisma && npm run build",
+    "start:cloud": "prisma db push --schema prisma/cloud.prisma --skip-generate && node dist/prisma/seed.js --initialize && npm start",
     "start": "node dist/src/index.js",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",

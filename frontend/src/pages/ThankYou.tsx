@@ -106,7 +106,7 @@ export const ThankYou: React.FC = () => {
 
               {/* Download Invoice Button */}
               <div className="pt-2">
-                {invoice?.pdf_url ? (
+                {invoice?.id ? (
                   <button onClick={() => downloadInvoice(order.id, invoice.id)} className="w-full bg-slate-950 hover:bg-slate-800 text-white font-semibold text-xs py-3.5 rounded-full transition-all shadow-sm flex items-center justify-center space-x-2"
                   >
                     <Download className="w-4 h-4" />

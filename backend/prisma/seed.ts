@@ -1,7 +1,7 @@
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import bcrypt from 'bcrypt';
 
-const prisma = new PrismaClient();
+const client = new PrismaClient();
 
 const Role = {
   ADMIN: 'ADMIN',
@@ -38,8 +38,26 @@ const DiscountType = {
 };
 
 async function main() {
-  console.log('🌱 Starting TwinSix Rentals comprehensive seed script (350+ Entities)...');
+  const initialize = process.argv.includes('--initialize');
+  if (!initialize && (process.env.DATABASE_URL || process.env.NODE_ENV === 'production')) {
+    throw new Error('Local reset is disabled for hosted databases.');
+  }
+  await client.$transaction(async prisma => {
+    if (initialize) {
+      if (!process.env.DATABASE_URL) throw new Error('Hosted initialization requires DATABASE_URL');
+      if (await prisma.user.count() || await prisma.product.count()) return;
+      const password = process.env.DEMO_PASSWORD;
+      if (!password) return;
+      if (password.length < 12) throw new Error('Use a private DEMO_PASSWORD of at least 12 characters.');
+      await populate(prisma, password);
+      return;
+    }
+    await resetLocal(prisma);
+    await populate(prisma, 'Password123!');
+  }, { timeout: 120000 });
+}
 
+async function resetLocal(prisma: Prisma.TransactionClient) {
   // Clean DB safely
   await prisma.contactMessage.deleteMany();
   await prisma.wishlist.deleteMany();
@@ -64,8 +82,12 @@ async function main() {
   await prisma.address.deleteMany();
   await prisma.vendor.deleteMany();
   await prisma.user.deleteMany();
+}
 
-  const passwordHash = await bcrypt.hash('Password123!', 10);
+async function populate(prisma: Prisma.TransactionClient, password: string) {
+  console.log('🌱 Starting TwinSix Rentals comprehensive seed script (350+ Entities)...');
+
+  const passwordHash = await bcrypt.hash(password, 10);
 
   // 1. Admin User
   const admin = await prisma.user.create({
@@ -1010,7 +1032,8 @@ async function main() {
 
   for (let i = 1; i <= 30; i++) {
     const cust = customers[i % customers.length];
-    const vendId = vendors[i % vendors.length];
+    const product = [prod1, prod2, prod3][i % 3];
+    const vendId = product.vendor_id;
     const daysOffset = (i % 7) - 3; // spread dates past and future
     
     const pickupDate = new Date(now);
@@ -1036,7 +1059,7 @@ async function main() {
     }
 
     const itemPrice = 1200 + (i * 150);
-    const orderTotal = itemPrice * 3;
+    const orderTotal = itemPrice * (3 + i % 4) * (1 + i % 2);
 
     const createdOrder = await prisma.order.create({
       data: {
@@ -1047,12 +1070,12 @@ async function main() {
         scheduled_return_at: returnDate,
         actual_return_at: actualReturn,
         is_late: isLate,
-        total_amount: orderTotal,
+        total_amount: orderTotal + 5000,
         created_at: new Date(now.getTime() - (i * 86400000)),
         order_items: {
           create: [
             {
-              product_id: i % 2 === 0 ? prod1.id : prod2.id,
+              product_id: product.id,
               quantity: 1 + (i % 2),
               unit_price: itemPrice,
               line_total: orderTotal,
@@ -1071,7 +1094,7 @@ async function main() {
             {
               amount: 5000,
               type: 'DEPOSIT',
-              status: 'COMPLETED',
+              status: 'HELD',
               method: 'CREDIT_CARD',
               transaction_ref: `DEP-${90000 + i}`,
             },
@@ -1095,7 +1118,7 @@ async function main() {
           customer_id: cust.id,
           product_id: i % 2 === 0 ? prod1.id : prod3.id,
         },
-      }).catch(() => {});
+      });
 
       await prisma.notification.create({
         data: {
@@ -1142,8 +1165,8 @@ async function main() {
 main()
   .catch((e) => {
     console.error('❌ Seed error:', e);
-    process.exit(1);
+    process.exitCode = 1;
   })
   .finally(async () => {
-    await prisma.$disconnect();
+    await client.$disconnect();
   });

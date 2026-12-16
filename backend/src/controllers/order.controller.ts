@@ -7,7 +7,7 @@ import { prisma } from '../config';
 const orderService = new OrderService();
 
 function writeOrder<T>(action: (service: OrderService) => Promise<T>) {
-  return prisma.$transaction(tx => action(new OrderService(tx)), { timeout: 15000 });
+  return prisma.$transaction(tx => action(new OrderService(tx)), { timeout: 15000, isolationLevel: 'Serializable' });
 }
 
 export class OrderController {

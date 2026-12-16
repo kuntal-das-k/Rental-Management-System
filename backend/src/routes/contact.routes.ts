@@ -9,7 +9,7 @@ const controller = new ContactController();
 router.post('/', controller.createMessage);
 
 // Authenticated Users/Admin: View contact responses
-router.get('/', authenticateToken, controller.getMessages);
+router.get('/', authenticateToken, requireRole(['ADMIN']), controller.getMessages);
 
 // Admin: Update status of stored contact response
 router.patch('/:id/status', authenticateToken, requireRole(['ADMIN']), controller.updateMessageStatus);

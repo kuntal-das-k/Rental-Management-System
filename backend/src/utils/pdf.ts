@@ -1,7 +1,5 @@
-import { pipeline } from 'node:stream/promises';
+import { buffer } from 'node:stream/consumers';
 import PDFDocument from 'pdfkit';
-import fs from 'fs';
-import path from 'path';
 
 export interface InvoicePDFData {
   invoiceNumber: string;
@@ -23,15 +21,7 @@ export interface InvoicePDFData {
   status: string;
 }
 
-export async function generateInvoicePDF(data: InvoicePDFData): Promise<string> {
-  const uploadsDir = path.join(process.cwd(), 'uploads', 'invoices');
-  if (!fs.existsSync(uploadsDir)) {
-    fs.mkdirSync(uploadsDir, { recursive: true });
-  }
-
-  const filename = `${data.invoiceNumber.replace(/\//g, '_')}.pdf`;
-  const filePath = path.join(uploadsDir, filename);
-
+export async function generateInvoicePDF(data: InvoicePDFData): Promise<Buffer> {
   const doc = new PDFDocument({ size: 'A4', margin: 0, info: { Title: data.invoiceNumber } });
   const ink = '#12283A';
   const muted = '#506678';
@@ -135,8 +125,6 @@ export async function generateInvoicePDF(data: InvoicePDFData): Promise<string> 
   text('Total (INR)', 282, y + 14, 110, 12, 'white', true);
   text(money(data.totalAmount), 395, y + 12, 146, 15, 'white', true, true);
 
-  const output = pipeline(doc, fs.createWriteStream(filePath));
   doc.end();
-  await output;
-  return '/uploads/invoices/' + filename;
+  return buffer(doc);
 }

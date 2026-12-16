@@ -4,6 +4,12 @@ import Redis from 'ioredis';
 
 dotenv.config();
 
+if (process.env.NODE_ENV === 'production') {
+  for (const key of ['JWT_SECRET', 'JWT_REFRESH_SECRET']) {
+    if ((process.env[key]?.length ?? 0) < 32) throw new Error('Set a strong ' + key);
+  }
+}
+
 export const config = {
   port: parseInt(process.env.PORT || '5000', 10),
   jwtSecret: process.env.JWT_SECRET || 'twinsix_super_secret_jwt_key_2026',

@@ -2,7 +2,6 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import path from 'path';
-import fs from 'fs';
 import { config } from './config';
 
 import authRoutes from './routes/auth.routes';
@@ -23,13 +22,7 @@ app.use(cors({ origin: '*' }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// Ensure upload directories exist
 const uploadsDir = path.join(process.cwd(), 'uploads');
-const invoicesDir = path.join(uploadsDir, 'invoices');
-if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
-if (!fs.existsSync(invoicesDir)) fs.mkdirSync(invoicesDir, { recursive: true });
-
-// Static file serving for images & generated PDF invoices
 app.use('/uploads', (req, res, next) => {
   try {
     if (!/\.(png|webp|jpe?g|gif)$/i.test(decodeURIComponent(req.path))) return res.sendStatus(404);
