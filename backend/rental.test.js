@@ -177,3 +177,70 @@ test('Google verifies the configured audience and isolates existing accounts', a
     else delete process.env.GOOGLE_CLIENT_ID;
   }
 });
+
+test('profile and public products exclude private fields', async () => {
+  expect(await request('buyer', '/auth/me')).not.toHaveProperty('password_hash');
+  expect(await request(null, '/products/camera')).not.toHaveProperty('cost_price');
+  await request('buyer', '/dashboard/metrics', 'GET', undefined, 403);
+  await request('buyer', '/pricelists', 'GET', undefined, 403);
+  await request('second', '/products/camera', 'PUT', { stock_qty: 10 }, 400);
+  await request('shop', '/products/camera', 'PUT', { stock_qty: -1 }, 400);
+});
+
+test('rejects overlapping reservations, invalid quantities and historical dates', async () => {
+  const payload = { ...rental, checkout: true, items: [{ productId: 'bike' }] };
+  await request('other', '/orders', 'POST', payload, 400);
+  await request('buyer', '/orders', 'POST', { ...payload, scheduledPickupAt: '2020-01-01' }, 400);
+  for (const quantity of [0, -1, 1.5, 99]) {
+    await request('buyer', '/orders', 'POST', { ...payload, items: [{ productId: 'bike', quantity }] }, 400);
+  }
+  const next = await request('other', '/orders', 'POST', {
+    ...payload, scheduledPickupAt: '2030-01-03', scheduledReturnAt: '2030-01-04',
+  }, 201);
+  expect(next.total_amount).toBe(150);
+});
+
+test('Razorpay test payment needs a matching signature, customer, amount and capture, and replays safely', async () => {
+  const { createHmac } = require('node:crypto');
+  const original = global.fetch;
+  const order = { id: 'order_Test01', currency: 'INR', amount: 25000 };
+  const payment = { id: 'pay_Test01', order_id: order.id, amount: 25000, currency: 'INR', status: 'authorized' };
+  const mock = jest.spyOn(global, 'fetch').mockImplementation((url, options) => {
+    if (url === 'https://api.razorpay.com/v1/orders') return Promise.resolve(Response.json(order));
+    if (url === 'https://api.razorpay.com/v1/payments/' + payment.id) return Promise.resolve(Response.json(payment));
+    return original(url, options);
+  });
+  process.env.RAZORPAY_KEY_ID = 'rzp_test_fixture';
+  process.env.RAZORPAY_KEY_SECRET = 'fixture-secret';
+  try {
+    await request('buyer', '/orders', 'POST', rental, 403);
+    const start = await request('buyer', '/payments/start', 'POST', {
+      items: [{ product_id: 'camera', quantity: 1 }],
+      scheduled_pickup_at: '2031-02-01', scheduled_return_at: '2031-02-03',
+      pickup_type: 'STORE', expectedTotal: 250,
+    });
+    const proof = {
+      intent: start.intent, razorpay_order_id: order.id, razorpay_payment_id: payment.id,
+      razorpay_signature: createHmac('sha256', 'fixture-secret').update(order.id + '|' + payment.id).digest('hex'),
+    };
+    const verify = '/payments/verify';
+    await request('buyer', verify, 'POST', { ...proof, razorpay_signature: '0'.repeat(64) }, 400);
+    await request('other', verify, 'POST', proof, 400);
+    await request('buyer', verify, 'POST', proof, 400);
+    payment.status = 'captured';
+    payment.amount = 100;
+    await request('buyer', verify, 'POST', proof, 400);
+    expect(await prisma.order.count({ where: { id: order.id } })).toBe(0);
+    payment.amount = 25000;
+    const result = await request('buyer', verify, 'POST', proof);
+    expect(result.state).toBe('SALES_ORDER');
+    expect(result.payments.find(p => p.type === 'RENTAL').transaction_ref).toBe(payment.id);
+    expect((await request('buyer', verify, 'POST', proof)).invoices).toEqual(result.invoices);
+    process.env.RAZORPAY_KEY_ID = 'rzp_live_invalid';
+    expect((await fetch(base + '/payments/mode').then(r => r.json())).mode).toBe('unavailable');
+  } finally {
+    mock.mockRestore();
+    delete process.env.RAZORPAY_KEY_ID;
+    delete process.env.RAZORPAY_KEY_SECRET;
+  }
+});

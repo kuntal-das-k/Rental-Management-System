@@ -28,7 +28,32 @@ export class OrderService {
     return order;
   }
 
-  async createOrder(customerId: string, data: any) {
+  private async checkAvailability(product: { id: string; stock_qty: number }, quantity: number, pickup: Date, due: Date) {
+    const reservations = await this.db.orderItem.findMany({
+      where: {
+        product_id: product.id,
+        order: {
+          state: 'SALES_ORDER',
+          scheduled_pickup_at: { lt: due },
+          scheduled_return_at: { gt: pickup },
+        },
+      },
+      select: { quantity: true, order: { select: { scheduled_pickup_at: true, scheduled_return_at: true } } },
+    });
+    // At equal timestamps a return frees capacity before the next handover.
+    const events = reservations.flatMap(item => [
+      { time: item.order.scheduled_pickup_at.getTime(), delta: item.quantity },
+      { time: item.order.scheduled_return_at.getTime(), delta: -item.quantity },
+    ]).sort((a, b) => a.time - b.time || a.delta - b.delta);
+    let used = quantity;
+    if (used > product.stock_qty) throw new Error('Insufficient stock.');
+    for (const event of events) {
+      used += event.delta;
+      if (used > product.stock_qty) throw new Error('Insufficient availability for these dates.');
+    }
+  }
+
+  async quote(customerId: string, data: any) {
     const customer = await this.db.user.findFirst({
       where: { id: customerId, role: 'CUSTOMER', is_active: true },
     });
@@ -36,8 +61,11 @@ export class OrderService {
     const pickup = new Date(data.scheduled_pickup_at ?? data.scheduledPickupAt);
     const due = new Date(data.scheduled_return_at ?? data.scheduledReturnAt);
     const days = Math.ceil((due.getTime() - pickup.getTime()) / 86400000);
-    if (!(days > 0)) throw new Error('Return must follow pickup');
-    if (!Array.isArray(data.items) || !data.items.length) throw new Error('Choose a product');
+    const today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+    if (!(days > 0 && days <= 365) || pickup < new Date(today)) {
+      throw new Error('Choose a pickup from today onwards and a later return within 365 days.');
+    }
+    if (!Array.isArray(data.items) || !data.items.length || data.items.length > 50) throw new Error('Choose a product');
 
     const validItems: Parameters<OrderRepository['create']>[0]['items'] = [];
     let vendorId = '';
@@ -46,8 +74,9 @@ export class OrderService {
     for (const item of data.items) {
       const id = item.product_id ?? item.productId;
       const quantity = item.quantity ?? 1;
-      const product = await this.db.product.findUnique({ where: { id }, include: { vendor: true } });
-      if (!product?.is_published || product.product_type !== 'GOODS') throw new Error('Product unavailable');
+      if (typeof id !== 'string' || !id) throw new Error('Select a product');
+      const product = await this.db.product.findUnique({ where: { id }, include: { vendor: { include: { user: { select: { is_active: true } } } } } });
+      if (!product?.is_published || !product.vendor.user.is_active || product.product_type !== 'GOODS') throw new Error('Product unavailable');
       if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > product.stock_qty) {
         throw new Error('Invalid quantity or insufficient stock');
       }
@@ -57,6 +86,7 @@ export class OrderService {
           (requested && requested !== product.vendor_id && requested !== product.vendor.user_id)) {
         throw new Error('Each order must belong to one vendor');
       }
+      await this.checkAvailability(product, quantity, pickup, due);
       vendorId = product.vendor_id;
       const lineTotal = product.sales_price * days * quantity;
       subtotal += lineTotal;
@@ -65,6 +95,7 @@ export class OrderService {
     }
 
     let discount = 0;
+    let couponId: string | undefined;
     if (data.couponCode) {
       const now = new Date();
       const coupon = await this.db.coupon.findUnique({ where: { code: data.couponCode.toUpperCase() } });
@@ -72,15 +103,28 @@ export class OrderService {
         throw new Error('Coupon invalid, expired or exhausted');
       }
       discount = coupon.discount_type === 'PERCENT' ? subtotal * coupon.discount_value / 100 : coupon.discount_value;
-      await this.db.coupon.update({ where: { id: coupon.id }, data: { times_used: { increment: 1 } } });
+      couponId = coupon.id;
     }
     const rental = Math.round(Math.max(0, subtotal - discount) * 100) / 100;
     const totalAmount = Math.round((rental + depositTotal) * 100) / 100;
     if (data.expectedTotal !== undefined && data.expectedTotal !== totalAmount) {
       throw new Error('Price changed. Refresh the cart before checking out.');
     }
+    if (!Number.isSafeInteger(Math.round(totalAmount * 100)) || totalAmount < 0 || depositTotal < 0) {
+      throw new Error('Invalid total');
+    }
+    return { pickup, due, vendorId, totalAmount, depositTotal, rental, validItems, couponId };
+  }
+
+  async createOrder(customerId: string, data: any, payment?: { id: string; orderId: string }) {
+    const { pickup, due, vendorId, totalAmount, depositTotal, rental, validItems, couponId } =
+      await this.quote(customerId, data);
+    if (couponId) {
+      await this.db.coupon.update({ where: { id: couponId }, data: { times_used: { increment: 1 } } });
+    }
     const order = await this.orderRepo.create({
-      customer_id: customer.id,
+      id: payment?.orderId,
+      customer_id: customerId,
       vendor_id: vendorId,
       scheduled_pickup_at: pickup,
       scheduled_return_at: due,
@@ -89,7 +133,7 @@ export class OrderService {
       items: validItems,
     });
 
-    const paymentMethod = data.paymentMethod || data.payment_method || 'CREDIT_CARD';
+    const paymentMethod = payment ? 'RAZORPAY_TEST' : data.paymentMethod === 'IN_STORE_CASH' ? 'IN_STORE_CASH' : 'DEMO';
 
     // Record rental fee payment
     await this.orderRepo.createPayment({
@@ -98,7 +142,7 @@ export class OrderService {
       type: 'RENTAL',
       status: 'COMPLETED',
       method: paymentMethod,
-      transaction_ref: `MOCK_RENTAL_TXN_${Date.now()}`,
+      transaction_ref: payment?.id ?? `MOCK_RENTAL_TXN_${Date.now()}`,
     });
 
     // Explicitly record Security Deposit Held during confirmation
@@ -115,7 +159,7 @@ export class OrderService {
 
     // In-Store Spot Rental: Confirm order, generate PDF invoice, and mark picked up on the spot
     if (data.onTheSpot || data.inStoreRental) {
-      await this.orderRepo.updateState(order.id, 'SALES_ORDER');
+      await this.confirmOrder(order.id);
       await this.createInvoice(order.id);
       await this.orderRepo.updateStockOnPickupOrReturn(order.id, false);
       await this.orderRepo.addPickupReturnLog({
@@ -143,6 +187,9 @@ export class OrderService {
     if (!order) throw new Error('Order not found');
     if (order.state !== 'QUOTATION' && order.state !== 'QUOTATION_SENT') {
       throw new Error(`Cannot confirm order in state ${order.state}`);
+    }
+    for (const item of order.order_items) {
+      await this.checkAvailability(item.product, item.quantity, order.scheduled_pickup_at, order.scheduled_return_at);
     }
     return this.orderRepo.updateState(orderId, 'SALES_ORDER');
   }

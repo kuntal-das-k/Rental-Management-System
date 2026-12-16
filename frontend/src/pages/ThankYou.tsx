@@ -45,11 +45,11 @@ export const ThankYou: React.FC = () => {
             Rental Reserved Successfully.
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 max-w-lg mx-auto leading-relaxed font-normal">
-            Thank you for choosing Twin6Rental. Your reservation payment of{' '}
+            Thank you for choosing Twin6Rental. Your test payment of{' '}
             <strong className="text-slate-900 font-semibold">
-              ${totalPaid > 0 ? totalPaid.toFixed(2) : '0.00'}
+              ₹{totalPaid > 0 ? totalPaid.toFixed(2) : '0.00'}
             </strong>{' '}
-            has been processed and verified.
+            was recorded. No real money was charged.
           </p>
         </section>
 
@@ -91,7 +91,7 @@ export const ThankYou: React.FC = () => {
                 <div className="flex items-center justify-between py-2 border-b border-slate-100">
                   <span className="text-slate-500 font-medium">Amount Paid</span>
                   <span className="text-slate-900 font-semibold text-sm">
-                    ${totalPaid > 0 ? totalPaid.toFixed(2) : '0.00'}
+                    ₹{totalPaid > 0 ? totalPaid.toFixed(2) : '0.00'}
                   </span>
                 </div>
 

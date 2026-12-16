@@ -66,6 +66,7 @@ export class OrderRepository {
   }
 
   async create(data: {
+    id?: string;
     customer_id: string;
     vendor_id: string;
     scheduled_pickup_at: Date;
@@ -82,6 +83,7 @@ export class OrderRepository {
   }) {
     return this.db.order.create({
       data: {
+        id: data.id,
         customer_id: data.customer_id,
         vendor_id: data.vendor_id,
         scheduled_pickup_at: data.scheduled_pickup_at,

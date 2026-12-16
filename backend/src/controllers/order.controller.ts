@@ -1,3 +1,4 @@
+import { paymentMode } from '../services/razorpay';
 import { Response } from 'express';
 import { OrderService } from '../services/order.service';
 import { AuthenticatedRequest } from '../middleware/auth';
@@ -59,12 +60,15 @@ export class OrderController {
   async createOrder(req: AuthenticatedRequest, res: Response) {
     try {
       const admin = req.user!.role === 'ADMIN';
+      if (!admin && paymentMode() !== 'demo') {
+        return res.status(403).json({ error: 'Use verified checkout.' });
+      }
       const customerId = admin ? req.body.customerId || req.body.customer_id : req.user!.userId;
       if (!admin && (req.body.onTheSpot || req.body.inStoreRental)) {
         return res.status(403).json({ success: false, error: 'Admin required' });
       }
       const order = await writeOrder(async service => {
-        const created = await service.createOrder(customerId, req.body);
+        const created = await service.createOrder(customerId, admin ? req.body : { ...req.body, paymentMethod: 'DEMO' });
         if (!req.body.checkout || !created || created.state !== 'QUOTATION') return created;
         await service.confirmOrder(created.id);
         await service.createInvoice(created.id);

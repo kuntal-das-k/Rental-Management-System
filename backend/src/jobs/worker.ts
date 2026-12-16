@@ -45,7 +45,7 @@ export async function processOverdueRentals() {
   }
 }
 
-export function startWorker() {
+export async function startWorker() {
   try {
     const worker = new Worker(
       'late-fee-queue',
@@ -66,15 +66,7 @@ export function startWorker() {
     });
 
     if (lateFeeQueue) {
-      lateFeeQueue.add(
-        'scan-overdue',
-        {},
-        {
-          repeat: {
-            every: 60000,
-          },
-        }
-      );
+      await lateFeeQueue.upsertJobScheduler('scan-overdue', { every: 60000 }, { name: 'scan-overdue' });
     }
 
     console.log('🚀 BullMQ Worker initialized and listening on late-fee-queue every 60s.');

@@ -26,6 +26,7 @@ export async function authenticateToken(req: AuthenticatedRequest, res: Response
       where: { id: decoded.userId },
       select: {
         id: true,
+        role: true,
         is_active: true,
         vendor_profile: { select: { id: true } },
       },
@@ -45,9 +46,10 @@ export async function authenticateToken(req: AuthenticatedRequest, res: Response
       });
     }
 
-    if (dbUser.vendor_profile) {
-      req.user.vendorId = dbUser.vendor_profile.id;
+    if (dbUser.role !== decoded.role || (decoded.role === 'VENDOR' && !dbUser.vendor_profile)) {
+      return res.status(403).json({ error: 'Account permissions changed. Sign in again.' });
     }
+    req.user.vendorId = dbUser.vendor_profile?.id;
 
     next();
   } catch (err) {

@@ -144,7 +144,7 @@ export class ProductRepository {
       description: rest.description || '',
       product_type: rest.product_type || 'GOODS',
       sku: rest.sku || null,
-      stock_qty: Number(rest.stock_qty) || 1,
+      stock_qty: Number(rest.stock_qty ?? 1),
       sales_price: Number(rest.sales_price) || 0,
       cost_price: Number(rest.cost_price) || 0,
       is_published: typeof rest.is_published === 'boolean' ? rest.is_published : false,

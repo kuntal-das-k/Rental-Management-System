@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
+import { testCheckout } from '../api/checkout';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCartStore } from '../store/useCartStore';
 import { useAuthStore } from '../store/useAuthStore';
 import { NavbarHeader } from '../components/home/NavbarHeader';
@@ -24,6 +25,12 @@ import {
 export const Checkout: React.FC = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { data: mode, isLoading: checking } = useQuery({
+    queryKey: ['payment-mode'],
+    queryFn: async () => (await api.get('/payments/mode')).data.mode as string,
+  });
+  const razorpay = mode === 'razorpay-test';
+  const available = razorpay || mode === 'demo';
   const { user } = useAuthStore();
   const {
     items,
@@ -37,9 +44,6 @@ export const Checkout: React.FC = () => {
     clearCart,
   } = useCartStore();
 
-  const [email, setEmail] = useState(user?.email || 'customer@twinsix.com');
-  const [phone, setPhone] = useState('+1 (555) 234-5678');
-  const [address, setAddress] = useState('742 Evergreen Terrace, New York, NY 10001');
   const [isProcessing, setIsProcessing] = useState(false);
 
   if (items.length === 0) {
@@ -90,8 +94,10 @@ export const Checkout: React.FC = () => {
   const rental = Math.round(Math.max(0, itemsSubtotal - discountAmount) * 100) / 100;
   const totalAmount = Math.round((rental + depositsTotal) * 100) / 100;
 
-  const handleMockedPayment = async () => {
+  const handleCheckout = async () => {
+    if (isProcessing || !available) return;
     if (!user) return navigate('/login');
+    if (user.role !== 'CUSTOMER') return alert('Sign in with a customer account to book.');
     if (items.some(item => item.startDate !== mainItem.startDate || item.endDate !== mainItem.endDate ||
         item.product.vendor_id !== mainItem.product.vendor_id)) {
       return alert('Remove items with different vendors or dates before checkout.');
@@ -99,51 +105,27 @@ export const Checkout: React.FC = () => {
     setIsProcessing(true);
 
     try {
-      // 1. Resolve target vendor ID cleanly
-      const targetVendorId =
-        mainItem.product.vendor_id ||
-        (mainItem.product as any).vendorId ||
-        (mainItem.product.vendor as any)?.id;
-
-      // 2. Prepare Order items payload
-      const orderItems = items.map((item) => ({
-        product_id: item.product.id,
-        quantity: item.quantity,
-        unit_price: item.product.sales_price,
-        line_total: item.product.sales_price * durationDays * item.quantity,
-      }));
-
-      // 3. Call API to create order
-      const res = await api.post('/orders', {
-        vendor_id: targetVendorId,
+      const cart = {
         scheduled_pickup_at: mainItem.startDate,
         scheduled_return_at: mainItem.endDate,
         pickup_type: pickupType,
         checkout: true,
         couponCode,
         expectedTotal: totalAmount,
-        items: orderItems,
+        items: items.map(item => ({ product_id: item.product.id, quantity: item.quantity })),
+      };
+      const order = razorpay
+        ? await testCheckout(cart, user.id)
+        : (await api.post('/orders', cart)).data.data;
+      clearCart();
+      navigate('/thank-you', {
+        state: { order, invoice: order.invoices[0], totalPaid: order.total_amount },
       });
-
-      const newOrder = res.data.data;
-
-      await queryClient.invalidateQueries();
-
-      // 4. Simulate short delay for mocked payment processing
-      setTimeout(() => {
-        setIsProcessing(false);
-        clearCart();
-        navigate('/thank-you', {
-          state: {
-            order: newOrder,
-            invoice: newOrder.invoices[0],
-            totalPaid: totalAmount,
-          },
-        });
-      }, 1500);
+      void queryClient.invalidateQueries();
     } catch (err: any) {
+      alert(err.response?.data?.error || err.message || 'Checkout failed');
+    } finally {
       setIsProcessing(false);
-      alert(err.response?.data?.error || 'Checkout failed');
     }
   };
 
@@ -171,31 +153,9 @@ export const Checkout: React.FC = () => {
                 <span>Express Checkout Details</span>
               </h2>
 
-              {/* Contact Inputs */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                    Email Address
-                  </label>
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="w-full bg-[#F3F4F6] border-0 rounded-xl p-3 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-slate-900 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                    Phone Number
-                  </label>
-                  <input
-                    type="text"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    className="w-full bg-[#F3F4F6] border-0 rounded-xl p-3 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-slate-900 focus:outline-none"
-                  />
-                </div>
-              </div>
+              <p className="text-sm text-slate-600">
+                {user ? 'Booking for ' + user.email : 'Sign in as a customer to reserve your rental.'}
+              </p>
 
               {/* Fulfillment Method */}
               <div className="space-y-2">
@@ -220,7 +180,7 @@ export const Checkout: React.FC = () => {
                           pickupType === 'DELIVERY' ? 'text-slate-300' : 'text-slate-500'
                         }`}
                       >
-                        Delivered to your address
+                        Simulated delivery
                       </span>
                     </div>
                   </button>
@@ -251,17 +211,7 @@ export const Checkout: React.FC = () => {
 
               {/* Delivery Address Input */}
               {pickupType === 'DELIVERY' && (
-                <div className="space-y-1">
-                  <label className="block text-[11px] font-semibold text-slate-500">
-                    Delivery Address
-                  </label>
-                  <input
-                    type="text"
-                    value={address}
-                    onChange={(e) => setAddress(e.target.value)}
-                    className="w-full bg-[#F3F4F6] border-0 rounded-xl p-3 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-slate-900 focus:outline-none"
-                  />
-                </div>
+                <p className="text-xs text-slate-600">Delivery is simulated for this demo. No shipment will be sent.</p>
               )}
             </div>
 
@@ -273,15 +223,15 @@ export const Checkout: React.FC = () => {
                   <span>Payment Gateway</span>
                 </h3>
                 <span className="text-[10px] font-extrabold text-emerald-800 bg-emerald-100 px-3 py-1 rounded-full border border-emerald-200">
-                  Mock Gateway Active
+                  {checking ? 'Checking…' : razorpay ? 'Razorpay Test Mode' : available ? 'Demo mode' : 'Unavailable'}
                 </span>
               </div>
 
               <div className="bg-[#F1F3F5] rounded-2xl p-4 border border-slate-200/70 flex items-center gap-3 text-xs text-slate-600">
                 <Lock className="w-4 h-4 text-slate-800 shrink-0" />
                 <span>
-                  Clicking <strong className="text-slate-900 font-bold">"Complete Payment & Reserve"</strong> will simulate a secure charge of{' '}
-                  <strong className="text-slate-900 font-extrabold">₹{totalAmount.toFixed(2)}</strong> and auto-generate your printable PDF invoice.
+                  {available ? 'Test checkout only. No real money will be charged. Your invoice will be available after confirmation.'
+                    : checking ? 'Checking payment options…' : 'Payments are unavailable. Refresh to try again.'}
                 </span>
               </div>
             </div>
@@ -399,8 +349,8 @@ export const Checkout: React.FC = () => {
 
               {/* Payment Button */}
               <button
-                onClick={handleMockedPayment}
-                disabled={isProcessing}
+                onClick={handleCheckout}
+                disabled={isProcessing || !available}
                 className="w-full py-4 rounded-2xl bg-white hover:bg-slate-100 text-slate-950 font-extrabold text-xs tracking-wide flex items-center justify-center gap-2.5 shadow-lg transition-transform active:scale-[0.99] disabled:opacity-50"
               >
                 {isProcessing ? (
@@ -410,7 +360,7 @@ export const Checkout: React.FC = () => {
                   </>
                 ) : (
                   <>
-                    <span>Complete Payment & Reserve</span>
+                    <span>{razorpay ? 'Pay with Razorpay (Test)' : 'Complete demo booking'}</span>
                     <ArrowRight className="w-4 h-4 text-slate-950" />
                   </>
                 )}

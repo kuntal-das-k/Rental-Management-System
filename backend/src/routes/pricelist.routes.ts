@@ -5,7 +5,7 @@ import { authenticateToken, requireRole } from '../middleware/auth';
 const router = Router();
 const controller = new PricelistController();
 
-router.use(authenticateToken);
+router.use(authenticateToken, requireRole(['VENDOR', 'ADMIN']));
 
 router.get('/', controller.getPricelists);
 router.post('/', requireRole(['VENDOR', 'ADMIN']), controller.createPricelist);

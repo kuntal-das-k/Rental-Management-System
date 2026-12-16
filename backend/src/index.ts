@@ -1,3 +1,5 @@
+import paymentRoutes from './routes/payment.routes';
+import { rateLimit } from 'express-rate-limit';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -15,6 +17,14 @@ import notificationRoutes from './routes/notification.routes';
 import contactRoutes from './routes/contact.routes';
 
 const app = express();
+if (process.env.RENDER === 'true') app.set('trust proxy', 1);
+app.set('json replacer', (key: string, value: unknown) => {
+  if (key === 'password_hash' || key === 'cost_price') return undefined;
+  if (key === 'error' && typeof value === 'string' && /prisma|invocation|database server|\n/i.test(value)) {
+    return 'Unable to complete this request. Check your details and try again.';
+  }
+  return value;
+});
 
 // Middleware
 app.use(helmet({ crossOriginResourcePolicy: false }));
@@ -33,7 +43,12 @@ app.use('/uploads', (req, res, next) => {
 }, express.static(uploadsDir));
 
 // API Router Mounts (REST versioned under /api/v1/)
-app.use('/api/v1/auth', authRoutes);
+app.use('/api/v1/payments', paymentRoutes);
+app.use('/api/v1/auth', rateLimit({
+  windowMs: 15 * 60 * 1000, limit: 30,
+  skip: req => req.method !== 'POST',
+  message: { error: 'Too many attempts. Please try again later.' },
+}), authRoutes);
 app.use('/api/v1/products', productRoutes);
 app.use('/api/v1/pricelists', pricelistRoutes);
 app.use('/api/v1/orders', orderRoutes);
@@ -41,7 +56,9 @@ app.use('/api/v1/dashboard', dashboardRoutes);
 app.use('/api/v1/coupons', couponRoutes);
 app.use('/api/v1/wishlist', wishlistRoutes);
 app.use('/api/v1/notifications', notificationRoutes);
-app.use('/api/v1/contact', contactRoutes);
+app.use('/api/v1/contact', rateLimit({
+  windowMs: 60000, limit: 5, skip: req => req.method !== 'POST',
+}), contactRoutes);
 
 // Health check
 app.get('/api/v1/health', (req, res) => {
@@ -53,7 +70,7 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
   console.error('Unhandled server error:', err);
   res.status(500).json({
     success: false,
-    error: err.message || 'Internal Server Error',
+    error: 'Internal Server Error',
   });
 });
 

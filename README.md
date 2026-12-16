@@ -23,6 +23,12 @@ Use a dedicated, empty Neon PostgreSQL database. Keep its direct connection stri
 
 The demo renders invoices from current records on download. It computes overdue status when listing active rentals and settles fees at return. It does not run a separate Redis worker. Free services may sleep when idle.
 
+## Checkout demonstration
+
+With both Razorpay variables absent, checkout uses the built-in simulation. To test Razorpay Standard Checkout, set `RAZORPAY_KEY_ID` (starting with `rzp_test_`) and `RAZORPAY_KEY_SECRET` on the API service only. Use automatic capture in the test dashboard. Partial configuration and live keys disable checkout. Never put the secret in Vite or source control.
+
+The server checks a signed one-hour checkout intent, payment signature, captured status, amount and currency before creating the rental. Retry verification in the same browser tab with the same cart if the connection drops. Inventory is checked again on completion. This is a test integration. Refund entries are simulated, and there is no asynchronous payment reconciliation.
+
 ## Quick Start with Docker Compose
 
 To start the entire application suite (Database, Cache, API Server, Worker, Frontend):
