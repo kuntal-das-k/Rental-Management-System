@@ -118,7 +118,7 @@ const getValidImageUrl = (product: any): string => {
 
   if (urlStr.startsWith('/uploads') || urlStr.startsWith('uploads')) {
     const path = urlStr.startsWith('/') ? urlStr : `/${urlStr}`;
-    return `http://localhost:5000${path}`;
+    return new URL(path, api.defaults.baseURL).href;
   }
 
   return urlStr;
